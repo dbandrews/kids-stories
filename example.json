@@ -1,0 +1,238 @@
+{
+ "id": "example",
+ "title": "Pip and the Shrinking Moon",
+ "learn": "The moon never really shrinks. We just see more or less of its sunny side.",
+ "age": "5-6",
+ "mood": "cosy",
+ "minutes": 5,
+ "at": 0,
+ "cast": [
+  {
+   "name": "Pip",
+   "kind": "tiny",
+   "look": "mouse",
+   "color": "blue",
+   "about": "A small mouse with very big questions"
+  },
+  {
+   "name": "Bruno",
+   "kind": "big",
+   "look": "bear",
+   "color": "brown",
+   "about": "A gentle bear who is usually thinking about snacks"
+  },
+  {
+   "name": "Granny Olive",
+   "kind": "grandma",
+   "look": "owl",
+   "color": "orange",
+   "about": "An owl who answers questions with more questions"
+  }
+ ],
+ "lines": [
+  {
+   "scene": "A bite out of the moon",
+   "bg": "night"
+  },
+  {
+   "who": "Narrator",
+   "text": "On the very top of Clover Hill, a small mouse named Pip was brushing her whiskers for bed. She looked up to say goodnight to the moon. And she gasped."
+  },
+  {
+   "who": "Pip",
+   "text": "Oh no! Oh no, no, no! Somebody has taken a bite out of the moon!"
+  },
+  {
+   "who": "Narrator",
+   "text": "Last week, the moon had been as round as a dinner plate. Tonight, a whole piece was missing from one side."
+  },
+  {
+   "who": "Pip",
+   "text": "Who would eat a moon? Somebody big. Somebody hungry. Somebody... like Bruno!"
+  },
+  {
+   "who": "Narrator",
+   "text": "Down the hill she ran, pitter patter, pitter patter, all the way to the cave of Bruno the bear."
+  },
+  {
+   "scene": "The hungry suspect",
+   "bg": "forest"
+  },
+  {
+   "who": "Pip",
+   "text": "Bruno! Open your mouth, please. I am looking for moon crumbs."
+  },
+  {
+   "who": "Bruno",
+   "text": "Moon crumbs? I had blueberries for supper. And toast. And a little more toast. But I did not have any moon."
+  },
+  {
+   "who": "Narrator",
+   "text": "Pip climbed right up onto his chin and checked. There were blueberries. There was toast. There was no moon at all."
+  },
+  {
+   "who": "Pip",
+   "text": "Then I was wrong about you. I'm sorry, Bruno."
+  },
+  {
+   "who": "Bruno",
+   "text": "That's all right, little one. A guess is a good place to start. But how do we find out what is really happening?"
+  },
+  {
+   "who": "Narrator",
+   "text": "Pip thought so hard that her tail curled up."
+  },
+  {
+   "who": "Bruno",
+   "text": "Is your tail all right?"
+  },
+  {
+   "who": "Pip",
+   "text": "It does that when an idea is coming. Wait. Wait. Here it is!"
+  },
+  {
+   "who": "Pip",
+   "text": "We could watch it. Every single night. And we could draw what we see!"
+  },
+  {
+   "scene": "Look, draw, and wonder",
+   "bg": "night"
+  },
+  {
+   "who": "Narrator",
+   "text": "So the next night, they climbed the hill, and Pip drew the moon on a big flat leaf. It was a little bit thinner."
+  },
+  {
+   "who": "Narrator",
+   "text": "The night after that, they climbed the hill, and Pip drew it again. It was thinner still."
+  },
+  {
+   "who": "Pip",
+   "text": "Look, draw, and wonder. That's our job now."
+  },
+  {
+   "who": "Bruno",
+   "text": "It looks like half a pancake."
+  },
+  {
+   "who": "Narrator",
+   "text": "Night after night, they looked, and they drew, and they wondered. The moon became a banana. Then it became a tiny, silver smile. And then, one night, there was no moon to be seen."
+  },
+  {
+   "who": "Pip",
+   "text": "It's all gone. Bruno, what if it never comes back?"
+  },
+  {
+   "who": "Bruno",
+   "text": "I feel a bit worried too. Shall we be worried together, and go and ask for help?"
+  },
+  {
+   "who": "Pip",
+   "text": "Yes, please. Being worried together is much less heavy."
+  },
+  {
+   "who": "Narrator",
+   "text": "Pip rolled up all of her leaf drawings, Bruno packed some toast, and off they went through the dark, whispering trees."
+  },
+  {
+   "scene": "Granny Olive's lantern",
+   "bg": "room"
+  },
+  {
+   "who": "Narrator",
+   "text": "Granny Olive the owl lived in the hollow oak. She had round glasses, a warm lantern, and a bowl of shiny apples."
+  },
+  {
+   "who": "Granny Olive",
+   "text": "My goodness, what beautiful drawings. You have been watching very carefully. Now, tell me, Pip. Does the moon make its own light?"
+  },
+  {
+   "who": "Pip",
+   "text": "I think so. It glows! Doesn't it?"
+  },
+  {
+   "who": "Granny Olive",
+   "text": "Let's find out. This lantern is the sun. This apple is the moon. And you, my dear, are the Earth. Hold the apple up high, and turn around slowly."
+  },
+  {
+   "who": "Narrator",
+   "text": "Pip held up the apple. The lantern shone on one side, and that side was bright. The other side was dark."
+  },
+  {
+   "who": "Narrator",
+   "text": "She turned a little. Now she could see only half of the bright side. She turned a little more, and there was just a thin, shiny edge."
+  },
+  {
+   "who": "Pip",
+   "text": "A smile! The apple is making the silver smile! But nobody took a bite. The whole apple is still here!"
+  },
+  {
+   "who": "Bruno",
+   "text": "May I take a bite now?"
+  },
+  {
+   "who": "Pip",
+   "text": "Not yet, Bruno! That's the moon!"
+  },
+  {
+   "who": "Granny Olive",
+   "text": "And so is the whole moon. The sun is always shining on half of it. But the moon travels around the Earth, so some nights we see lots of the sunny side, and some nights only a little."
+  },
+  {
+   "who": "Bruno",
+   "text": "So the moon was never eaten. It was just showing us a different side of its bedtime."
+  },
+  {
+   "who": "Granny Olive",
+   "text": "That is a very bear way to say it, Bruno. And I like it very much."
+  },
+  {
+   "scene": "The moon comes back",
+   "bg": "night"
+  },
+  {
+   "who": "Narrator",
+   "text": "The next evenings were cloudy. But then the clouds rolled away, and Pip and Bruno climbed Clover Hill once more. And there, low in the sky, was a thin, silver smile, curving the other way."
+  },
+  {
+   "who": "Pip",
+   "text": "It's growing! Tomorrow it will be bigger. And then half a pancake. And then a whole dinner plate!"
+  },
+  {
+   "who": "Bruno",
+   "text": "How do you know, little one?"
+  },
+  {
+   "who": "Pip",
+   "text": "Because we looked, and we drew, and we wondered. And when we were stuck, we asked."
+  },
+  {
+   "who": "Narrator",
+   "text": "Bruno lay back in the soft clover, and Pip curled up on his warm, round tummy."
+  },
+  {
+   "who": "Pip",
+   "text": "Goodnight, moon. I know you're all there. Even when I can't see you."
+  },
+  {
+   "who": "Narrator",
+   "text": "And the moon, the whole round moon, went sailing on around the Earth, while the little mouse and the big bear fell fast asleep."
+  }
+ ],
+ "words": [
+  [
+   "Moonlight",
+   "Sunlight that bounces off the moon and down to us"
+  ],
+  [
+   "Phase",
+   "The shape the moon seems to have on one night"
+  ]
+ ],
+ "asks": [
+  "Why did Pip think somebody had eaten the moon?",
+  "How did Pip feel when the moon was gone, and what helped?",
+  "What do you wonder about in the night sky?"
+ ],
+ "tries": "Hold up a ball beside a lamp in a dim room. Turn around slowly and watch its bright side change shape."
+}

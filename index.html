@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Story theatre</title>
+<meta name="claude:search" content="Audio stories for children to play in the car. Type an idea or tap for a surprise, and Claude writes a 5 to 10 minute story with something to learn, read aloud by Kokoro text-to-speech with a different voice for each character. Several stories can be made at once, continued as new episodes, and saved as MP3s. One simple page with a large player. Also known as an audiobook, podcast or road trip story generator.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Andika:wght@400;700&family=Grandstander:wght@600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#10202a);--ink:light-dark(#1d2b33,#eef5f7);--soft:light-dark(#55656e,#a9bcc5);--line:light-dark(#c9d5da,#35505e);--fill:light-dark(#eaf5fa,#1b323f);--red:#d2351f;--redtext:light-dark(#b92a16,#ff9b87);--sun:#ffd23f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Andika,"Trebuchet MS",sans-serif;overflow-x:clip}
+h1,h2{font-family:Grandstander,"Trebuchet MS",sans-serif;font-weight:800;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,7vw,46px)}h2{font-size:25px}p{margin:0}
+.wrap{max-width:680px;margin:auto;padding:0 18px}.soft{color:var(--soft);font-size:15px}
+button,textarea,input{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border:0;border-radius:12px;background:var(--fill);padding:8px 16px}button:disabled{opacity:.45;cursor:default}
+.go{background:var(--red);color:#fff;font:600 21px/1.2 Grandstander,sans-serif;padding:17px 24px;border-radius:16px;width:100%}
+.link{background:none;padding:8px 4px;color:var(--redtext);text-decoration:underline;text-underline-offset:3px}
+:focus-visible{outline:3px solid #1787c9;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+main.wrap{padding-top:28px;padding-bottom:300px}form{display:grid;gap:14px;margin-top:18px}
+textarea{width:100%;min-height:88px;border:2px solid var(--line);border-radius:16px;background:var(--bg);padding:14px 16px;resize:vertical;display:block;font-size:18px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.starters{flex-wrap:nowrap;overflow-x:auto;margin:0 -18px;padding:3px 18px;scrollbar-width:none}.starters button{flex:none;font-size:15px}
+summary{cursor:pointer;list-style:none;min-height:52px;display:flex;justify-content:space-between;align-items:center;gap:14px;background:var(--fill);border-radius:14px;padding:8px 16px;line-height:1.35}summary::-webkit-details-marker{display:none}summary span{flex:1}summary b{flex:none;color:var(--redtext);text-decoration:underline;text-underline-offset:3px;font-weight:400}
+fieldset{border:0;padding:0;margin:18px 0 0}legend{padding:0;font:600 18px Grandstander,sans-serif}
+.pick label{position:relative}.pick input{position:absolute;opacity:0;inset:0;width:100%;height:100%;cursor:pointer}
+.pick span{display:flex;align-items:center;min-height:44px;padding:6px 15px;border:2px solid var(--line);border-radius:12px}
+.pick :checked+span{background:var(--sun);border-color:var(--sun);color:#1d2b33;font-weight:700}.pick :focus-visible+span{outline:3px solid #1787c9;outline-offset:2px}
+.note{background:var(--fill);border-radius:14px;padding:12px 16px;font-size:15px}
+#shelf{list-style:none;margin:10px 0 0;padding:0}#shelf li{display:flex;gap:6px;align-items:center;border-top:1px solid var(--line)}
+#shelf .open{flex:1;background:none;text-align:left;padding:13px 0;border-radius:0}#shelf b{display:block;font:600 19px/1.25 Grandstander,sans-serif}#shelf .on b{color:var(--redtext)}
+#shelf .x{background:none;padding:8px 10px;font-size:15px;color:var(--soft)}
+</style>
+<main class="wrap">
+ <h1>Stories for the car</h1>
+ <form id="form">
+  <div><label for="idea" class="soft">What should it be about? Leave it blank for a surprise.</label><textarea id="idea" maxlength="1500" placeholder="A shy dragon who is starting school"></textarea></div>
+  <div class="row starters" id="starters"></div>
+  <details id="opts"><summary><span id="sum"></span><b>Change</b></summary>
+   <fieldset><legend>Age</legend><div class="row pick" id="age"></div></fieldset>
+   <fieldset><legend>Length</legend><div class="row pick" id="mins"></div></fieldset>
+   <fieldset><legend>Something to learn</legend><div class="row pick" id="theme"></div></fieldset>
+   <fieldset><legend>Mood</legend><div class="row pick" id="mood"></div></fieldset>
+  </details>
+  <button class="go" id="write">Make a story</button>
+  <p class="soft" id="size"></p>
+  <p class="note" id="err" role="alert" hidden></p>
+ </form>
+ <h2 style="margin-top:34px">Your stories</h2><ul id="shelf"></ul>
+</main>
+
+<style>
+#bar{position:fixed;inset:auto 0 0;background:#c22f1b;color:#fff;padding:16px 0 calc(16px + env(safe-area-inset-bottom,0px));z-index:3}
+#bar h2{font-size:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#status{font-size:15px;min-height:23px}
+#ctl{display:flex;justify-content:center;align-items:center;gap:26px;margin-top:6px}#ctl button{background:none;color:#fff;border-radius:50%;padding:0;display:grid;place-items:center;width:64px;height:64px;font:600 17px Grandstander,sans-serif}
+#ctl #play{width:84px;height:84px;background:#fff}#play svg{width:40px;fill:#c22f1b}
+#seek{width:100%;height:30px;margin:4px 0 0;appearance:none;-webkit-appearance:none;background:none;display:block}
+#seek::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:var(--track)}#seek::-moz-range-track{height:8px;border-radius:4px;background:var(--track)}
+#seek::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-8px;border-radius:50%;background:#fff;border:0}#seek::-moz-range-thumb{width:24px;height:24px;border-radius:50%;background:#fff;border:0}
+.ends{display:flex;justify-content:space-between;align-items:center;font-size:15px}#bar .txt{background:none;color:#fff;text-decoration:underline;text-underline-offset:3px;padding:4px 0;font-size:15px}#bar :focus-visible{outline-color:#ffd23f}
+</style>
+<div id="bar" hidden><div class="wrap">
+ <h2 id="title"></h2><div id="status" role="status"></div>
+ <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Place in the story">
+ <div class="ends"><span id="time"></span><span id="len"></span></div>
+ <div id="ctl"><button id="back" aria-label="Back 15 seconds">−15</button><button id="play" aria-label="Play"></button><button id="fwd" aria-label="Forward 15 seconds">+15</button></div>
+ <div class="ends"><button class="txt" id="more">Make the next episode</button><button class="txt" id="save" hidden>Save as MP3</button></div>
+</div></div>
+<audio id="audio" preload="auto"></audio>
+<script src="voices.js"></script><script src="app.js"></script>
+</body></html>
