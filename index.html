@@ -1,9 +1,14 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Story theatre</title>
-<meta name="claude:search" content="Audio stories for children to play in the car. Type an idea or tap for a surprise, and Claude writes a 5 to 10 minute story with something to learn, read aloud by Kokoro text-to-speech with a different voice for each character. Several stories can be made at once, continued as new episodes, and saved as MP3s. One simple page with a large player. Also known as an audiobook, podcast or road trip story generator.">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Andika:wght@400;700&family=Grandstander:wght@600;800&display=swap">
+<meta name="description" content="Audio stories for children to play in the car. Type an idea and Claude writes a story, read aloud in your browser with a different voice for each character.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'self'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='12' fill='%23c22f1b'/%3E%3Cpath d='M9 6.5v11l9-5.5Z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/andika-400.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="fonts/grandstander.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+@font-face{font-family:Andika;font-weight:400;font-display:swap;src:url(fonts/andika-400.woff2) format("woff2")}
+@font-face{font-family:Andika;font-weight:700;font-display:swap;src:url(fonts/andika-700.woff2) format("woff2")}
+@font-face{font-family:Grandstander;font-weight:600 800;font-display:swap;src:url(fonts/grandstander.woff2) format("woff2")}
 :root{color-scheme:light dark;--bg:light-dark(#fff,#10202a);--ink:light-dark(#1d2b33,#eef5f7);--soft:light-dark(#55656e,#a9bcc5);--line:light-dark(#c9d5da,#35505e);--fill:light-dark(#eaf5fa,#1b323f);--red:#d2351f;--redtext:light-dark(#b92a16,#ff9b87);--sun:#ffd23f}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
@@ -21,6 +26,7 @@ button{cursor:pointer;min-height:44px;border:0;border-radius:12px;background:var
 
 <style>
 main.wrap{padding-top:28px;padding-bottom:300px}form{display:grid;gap:14px;margin-top:18px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:14px}.top .link{flex:none}a{color:var(--redtext);text-underline-offset:3px}
 textarea{width:100%;min-height:88px;border:2px solid var(--line);border-radius:16px;background:var(--bg);padding:14px 16px;resize:vertical;display:block;font-size:18px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .starters{flex-wrap:nowrap;overflow-x:auto;margin:0 -18px;padding:3px 18px;scrollbar-width:none}.starters button{flex:none;font-size:15px}
@@ -35,9 +41,9 @@ fieldset{border:0;padding:0;margin:18px 0 0}legend{padding:0;font:600 18px Grand
 #shelf .x{background:none;padding:8px 10px;font-size:15px;color:var(--soft)}
 </style>
 <main class="wrap">
- <h1>Stories for the car</h1>
+ <div class="top"><h1>Stories for the car</h1><button class="link" type="button" id="settings">Settings</button></div>
  <form id="form">
-  <div><label for="idea" class="soft">What should it be about? Leave it blank for a surprise.</label><textarea id="idea" maxlength="1500" placeholder="A shy dragon who is starting school"></textarea></div>
+  <div><label for="idea" class="soft" style="display:block;margin-bottom:6px">What should it be about? Leave it blank for a surprise.</label><textarea id="idea" maxlength="1500" placeholder="A shy dragon who is starting school"></textarea></div>
   <div class="row starters" id="starters"></div>
   <details id="opts"><summary><span id="sum"></span><b>Change</b></summary>
    <fieldset><legend>Age</legend><div class="row pick" id="age"></div></fieldset>
@@ -46,10 +52,12 @@ fieldset{border:0;padding:0;margin:18px 0 0}legend{padding:0;font:600 18px Grand
    <fieldset><legend>Mood</legend><div class="row pick" id="mood"></div></fieldset>
   </details>
   <button class="go" id="write">Make a story</button>
+  <p class="soft" id="key" hidden>Claude writes the stories with your own Anthropic API key. You are asked for it the first time.</p>
   <p class="soft" id="size"></p>
   <p class="note" id="err" role="alert" hidden></p>
  </form>
  <h2 style="margin-top:34px">Your stories</h2><ul id="shelf"></ul>
+ <p style="margin-top:22px"><a href="voices.html">Hear the voices</a></p>
 </main>
 
 <style>
@@ -70,5 +78,5 @@ fieldset{border:0;padding:0;margin:18px 0 0}legend{padding:0;font:600 18px Grand
  <div class="ends"><button class="txt" id="more">Make the next episode</button><button class="txt" id="save" hidden>Save as MP3</button></div>
 </div></div>
 <audio id="audio" preload="auto"></audio>
-<script src="voices.js"></script><script src="app.js"></script>
+<script src="voices.js"></script><script src="writer.js"></script><script src="app.js"></script>
 </body></html>

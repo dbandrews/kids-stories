@@ -5,11 +5,14 @@ import { phonemize } from "./lib/phonemizer.js";
 
 const RATE = 24000;
 let session, vocab;
-const styles = new Map();
+const styles = new Map(); // voice name -> its numbers
 
 const PUNCT = /(\s*[;:,.!?¡¿—…"«»“”(){}[\]]+\s*)+/g;
 
+// Sounds without a vowel are otherwise read out as letters: "Mmm" as "em em em", "Shh" as "ess aitch aitch".
+const SOUNDS = [[/\b(h+m+|mm+)\b/gi, "hmm"], [/\bsh+\b/gi, "shush"], [/\bbrr+\b/gi, "burr"], [/\bgrr+\b/gi, "gurr"], [/\bzz+\b/gi, "zizz"], [/\bss+\b/gi, "hiss"], [/\bpf+t?\b/gi, "puff"], [/\bow+\b/gi, "ouw"]];
 function tidy(t) {
+  for (const [sound, word] of SOUNDS) t = t.replace(sound, word);
   return t.replace(/[‘’]/g, "'").replace(/[“”«»]/g, '"').replace(/[()*_#~]/g, " ")
     .replace(/\s[–-]\s|--+/g, " — ").replace(/\.{3,}/g, "…")
     .replace(/\bDr\.(?= [A-Z])/g, "Doctor").replace(/\bMr\.(?= [A-Z])/g, "Mister")
@@ -36,7 +39,7 @@ async function toPhonemes(text, british) {
   return out.trim();
 }
 
-async function style(url, name) {
+async function style(url, name) { // the page sends the numbers along the first time; tools/voice-review gives an address instead
   if (!styles.has(name)) {
     const r = await fetch(url);
     if (!r.ok) throw new Error("Voice file " + name + " did not load");
@@ -95,24 +98,19 @@ async function wave({ text, voice, voiceUrl, pitch, speed }) {
 function sane(w) { let sum = 0; for (let i = 0; i < w.length; i++) sum += w[i] * w[i]; const r = Math.sqrt(sum / w.length); return r > 0.005 && r < 0.5; }
 
 async function start(m) {
-  vocab = m.vocab;
-  ort.env.wasm.numThreads = 1;
+  vocab = m.vocab; styles.set(m.voice, new Float32Array(m.style));
   ort.env.wasm.wasmPaths = { mjs: new URL("./lib/ort-glue.js", import.meta.url).href };
   ort.env.wasm.wasmBinary = m.wasm;
   ort.env.logLevel = "error";
   const bytes = new Uint8Array(m.model);
-  if (m.gpu && navigator.gpu) {
-    try {
-      const card = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
-      if (card && (m.anyGpu || !(card.info?.isFallbackAdapter || card.isFallbackAdapter))) {
-        session = await ort.InferenceSession.create(bytes, { executionProviders: ["webgpu"] });
-        const t = performance.now(), w = await wave({ text: "Once upon a time, there was a story.", ...m.warm, pitch: 1, speed: 1 });
-        if (sane(w)) return "gpu";
-        console.warn("graphics check failed", performance.now() - t);
-      }
-    } catch (e) { console.warn("graphics path unavailable: " + (e && e.message)); }
-    session = null;
+  const card = m.gpu && await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" }).catch(() => null);
+  if (card && (m.anyGpu || !(card.info?.isFallbackAdapter || card.isFallbackAdapter))) { // when this goes wrong, the page starts again without the graphics path
+    ort.env.wasm.numThreads = 1;
+    session = await ort.InferenceSession.create(bytes, { executionProviders: ["webgpu"] });
+    if (sane(await wave({ text: "Once upon a time, there was a story.", voice: m.voice, pitch: 1, speed: 1 }))) return "gpu";
+    throw new Error("The graphics path gave broken sound.");
   }
+  ort.env.wasm.numThreads = m.threads;
   session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
   return "cpu";
 }
@@ -120,9 +118,9 @@ async function start(m) {
 onmessage = async ({ data: m }) => {
   try {
     if (m.type === "init") {
-      const mode = await start(m);
-      postMessage({ type: "ready", mode });
+      postMessage({ type: "ready", mode: await start(m) });
     } else if (m.type === "speak") {
+      if (m.style) styles.set(m.voice, new Float32Array(m.style));
       const t = performance.now(), pcm = finish(await wave(m), m.pitch);
       postMessage({ type: "audio", id: m.id, pcm, ms: performance.now() - t }, [pcm.buffer]);
     }
