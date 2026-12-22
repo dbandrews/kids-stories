@@ -4,7 +4,7 @@ Type an idea, and Claude writes a children's story while [Kokoro](https://huggin
 
 **Open it: https://dbandrews.github.io/kids-stories/**
 
-It is a static site: no server and no build step. The voices run on your own device.
+It is a static site with no build step. The voices run on your own device, or much faster on a small GPU in your own Modal account if you connect one.
 
 ## Using it
 
@@ -21,6 +21,20 @@ The key is kept in your browser and sent only to `api.anthropic.com`. Browser st
 ## Voices
 
 All 28 American and British Kokoro voices were measured, and the cast was picked from those numbers, not by ear. See [docs/voices.md](docs/voices.md), or [listen to them](https://dbandrews.github.io/kids-stories/voices.html).
+
+## Fast voices (optional)
+
+`server/voices.py` runs the same voices on a T4 GPU at [Modal](https://modal.com). With the Modal CLI signed in:
+
+    sh server/deploy.sh
+
+It prints a private link. Open that once in each browser that should use the GPU. It holds the address and the code, so keep it to yourself; both are also in `.env.voices`, which git ignores. Delete that file and deploy again to get new ones. To go back to the device's own voices, open the site with `#voices=off` at the end of the address.
+
+- Opening the site wakes the GPU, and it goes back to sleep five minutes after the last request. You pay Modal while it is awake.
+- `routing_region` and `compute_region` are set to the US west coast. Change them to somewhere near you: distance matters more than the size of the GPU.
+- If the GPU can't be reached, the page uses the device's own voices.
+
+Measured with headless Chrome in western North America and a stand-in for Claude that starts after 0.6 s: first word 1.1 s after pressing the button with the GPU awake. Waking it takes about 7 s.
 
 ## Running it locally
 

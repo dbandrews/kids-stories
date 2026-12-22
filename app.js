@@ -57,7 +57,7 @@ trimAudio();
 /* ---------- voice engine ---------- */
 const PACK = "mix-1", PARTS = [21000000, 21000000, 21000000, 19950029], WASM = 21872216, MODEL = PARTS.reduce((a, b) => a + b), TOTAL = MODEL + WASM;
 const FILES = [["lib/ort.wasm", WASM], ...PARTS.map((n, i) => [`model/kokoro.${i}.bin`, n])];
-const engine = { state: "off", mode: "", got: 0, workers: [], perSec: 0, error: "", settled: true };
+const engine = { state: "off", mode: "", got: 0, workers: [], perSec: 0, error: "", settled: true, cloud: "off", local: false };
 const pcms = new Map(); // key -> Int16Array
 const making = new Set(); // keys being voiced right now
 const again = async (fn, times = 3) => { for (let i = 1; ; i++) try { return await fn(); } catch (e) { if (i >= times) throw e; await wait(i * 700); } };
@@ -93,9 +93,55 @@ async function keepVoices() { // for making stories without a connection later o
 }
 const cores = navigator.hardwareConcurrency || 2, THREADS = window.crossOriginIsolated ? Math.max(Math.min(4, cores), phone ? 0 : Math.min(8, cores >> 1)) : 1;
 const noGpu = () => Date.now() - local.get("noGpu", 0) < 7 * 864e5; // after a graphics crash, try again in a week
-async function startEngine() {
-  if (engine.state === "loading" || engine.state === "ready") return;
-  Object.assign(engine, { state: "loading", got: 0, error: "", settled: false }); paint();
+
+// Fast voices: the same Kokoro on a graphics card at Modal (server/voices.py). A browser is connected to it by opening the
+// link that server/deploy.sh prints, which leaves "address:code" in this browser. Without it, or when it can't be reached,
+// the voices run on this device.
+const cloudKey = () => local.get("cloud", ""), LANES = 6, NAP = 280000; // the card goes to sleep five minutes after the last request
+let heardCloud = 0, lostCloud = 0;
+function readLink() {
+  const m = location.hash.match(/^#voices=(off$|[a-z0-9.-]+:[0-9a-f]{32}$)/); if (!m) return;
+  local.set("cloud", m[1] === "off" ? "" : m[1]); history.replaceState(null, "", location.pathname + location.search);
+  if (m[1] === "off") dropCloud(); else startEngine();
+}
+addEventListener("hashchange", readLink);
+async function ask(body, ms) {
+  const [host, code] = cloudKey().split(":"), r = await fetch(`https://${host}.modal.direct/`, { method: "POST", body: JSON.stringify({ code, ...body }), signal: AbortSignal.timeout(ms) });
+  if (!r.ok) throw Object.assign(new Error("fast voices: " + r.status), { status: r.status }); const b = await r.arrayBuffer(); heardCloud = Date.now(); return b;
+}
+async function wakeCloud() {
+  if (engine.cloud !== "off") return; engine.cloud = "waking"; if (!engine.workers.length) engine.state = "loading"; paint();
+  // Asleep, it refuses requests while it starts, which takes some seconds: keep asking. This device can begin meanwhile, but
+  // only downloads its own voices when the wait gets long.
+  const slow = setTimeout(startLocal, local.get("have") === PACK ? 1200 : 25000), since = Date.now();
+  try { for (;;) try { await ask({ wake: true }, 20000); break; } catch (e) { if (e.status === 401 || !navigator.onLine || engine.cloud !== "waking" || Date.now() - since > 60000) throw e; await wait(400); } } catch (e) { clearTimeout(slow); console.warn(e.message); lostCloud = Date.now(); if (engine.cloud === "waking") { engine.cloud = "off"; startLocal(); } return; }
+  clearTimeout(slow); if (engine.cloud !== "waking") return;
+  engine.cloud = "on"; engine.state = "ready"; engine.mode = "cloud"; retire(engine.workers);
+  for (let i = 0; i < LANES; i++) engine.workers.push(lane());
+  engine.perSec = LANES * 6; pump(); arrived();
+}
+const lane = () => ({ // looks like a worker to the rest of the page
+  mode: "cloud", speed: 6, used: true, voices: { has: () => true, add() { } }, terminate() { },
+  async postMessage({ text, voice, pitch, speed }) {
+    const t = performance.now(), one = () => ask({ text, voice, pitch, speed }, 30000);
+    try { const pcm = new Int16Array(await one().catch(one)); heard(this, { type: "audio", pcm, ms: performance.now() - t }); }
+    catch (e) {
+      console.warn(e.message); if (e.status && e.status !== 401) return heard(this, {}); // it can't voice this piece
+      making.delete(this.job?.key); this.job = null; if (engine.cloud === "on") { dropCloud(); wakeCloud(); } pump(); // lost the connection: the piece goes back in the queue
+    }
+  },
+});
+function dropCloud() { engine.cloud = "off"; // a moment later it may be tried again
+  engine.workers = engine.workers.filter(w => w.mode !== "cloud"); if (!engine.workers.length) engine.state = "off"; paint(); }
+function retire(workers) { for (const w of [...workers]) { w.retired = true; if (!w.job) letGo(w); } }
+function letGo(w) { w.terminate(); engine.workers = engine.workers.filter(x => x !== w); if (engine.settled && !engine.workers.some(x => x.mode !== "cloud")) engine.local = false; }
+function startEngine() {
+  if (engine.cloud === "on" && Date.now() - heardCloud > NAP && !engine.workers.some(w => w.job)) dropCloud();
+  if (cloudKey() && Date.now() - lostCloud > 30000) wakeCloud(); else if (engine.cloud === "off") startLocal();
+}
+async function startLocal() {
+  if (engine.local) return; engine.local = true;
+  Object.assign(engine, { state: engine.workers.length ? "ready" : "loading", got: 0, error: "", settled: false }); paint();
   try {
     const style = voiceFile("af_heart"), vocab = again(() => fetch("lib/vocab.json").then(r => r.json())); style.catch(() => { }); vocab.catch(() => { });
     let pack = await getPack(); engine.got = TOTAL; paint();
@@ -106,14 +152,15 @@ async function startEngine() {
     let first;
     try { first = await up(gpu); }
     catch (e) { if (!gpu) throw e; local.set("noGpu", Date.now()); pack = await getPack(); first = await up(false); }
-    local.set("trying", 0); if (first.mode === "cpu" && reopen()) return; engine.workers = [first]; engine.mode = first.mode; engine.state = "ready"; pump(); paint();
+    local.set("trying", 0); if (engine.cloud === "on") { first.terminate(); engine.local = false; engine.settled = true; return; }
+    if (first.mode === "cpu" && !cloudKey() && reopen()) return; engine.workers = [first]; engine.mode = first.mode; engine.state = "ready"; pump(); paint();
     // Without the graphics path, share the work between processor cores: one or two engines with several threads each when the
     // page may use threads (see sw.js), otherwise several engines with one each.
     const more = first.mode === "gpu" || phone ? 0 : THREADS > 1 ? +(cores >= 12) : Math.max(0, Math.min(4, cores >> 1) - 1);
-    for (let i = 0; i < more; i++) { pack = await getPack(); engine.workers.push(await up(false)); pump(); }
+    for (let i = 0; i < more && engine.cloud !== "on"; i++) { pack = await getPack(); const w = await up(false); if (engine.cloud === "on") w.terminate(); else engine.workers.push(w); pump(); }
     keepVoices();
-  } catch (e) { local.set("trying", 0); if (!engine.workers.length) { engine.state = "failed"; engine.error = e.message; } }
-  engine.settled = true; paint();
+  } catch (e) { local.set("trying", 0); engine.local = false; if (!engine.workers.length && engine.cloud !== "waking") { engine.state = "failed"; engine.error = e.message; } }
+  engine.settled = true; if (!engine.workers.some(w => w.mode !== "cloud")) engine.local = false; paint();
 }
 addEventListener("pagehide", () => local.set("trying", 0)); // leaving while the voices wake up is not a crash
 const idle = () => !P.tape && $("err").hidden && !document.querySelector("dialog[open]") && document.activeElement !== $("idea");
@@ -133,14 +180,14 @@ function boot(pack, vocab, gpu, style) {
       if (data.type !== "ready") return fail(data.message);
       clearTimeout(slow); w.mode = data.mode; w.voices = new Set(["af_heart"]);
       w.onmessage = ({ data }) => heard(w, data);
-      w.onerror = () => { engine.workers = engine.workers.filter(x => x !== w); if (w.job) making.delete(w.job.key); if (!engine.workers.length) { engine.state = "failed"; engine.error = "The voices stopped."; if (w.mode === "gpu") local.set("noGpu", Date.now()); } pump(); paint(); };
+      w.onerror = () => { engine.workers = engine.workers.filter(x => x !== w); if (w.job) making.delete(w.job.key); if (!engine.workers.length) { engine.local = false; engine.state = "failed"; engine.error = "The voices stopped."; if (w.mode === "gpu") local.set("noGpu", Date.now()); } pump(); paint(); };
       res(w);
     };
     w.postMessage({ type: "init", vocab, model: pack.model, wasm: pack.wasm, gpu, threads: THREADS, voice: "af_heart", style }, [pack.model, pack.wasm]);
   });
 }
 function heard(w, d) {
-  const job = w.job; w.job = null; making.delete(job.key);
+  const job = w.job; w.job = null; making.delete(job.key); if (w.retired) letGo(w);
   if (d.type === "audio") {
     const r = d.pcm.length / RATE / (d.ms / 1000); w.speed = w.used ? w.speed * .7 + r * .3 : r; w.used = !job.warm;
     engine.perSec = engine.workers.reduce((s, x) => s + (x.speed || r), 0);
@@ -151,7 +198,7 @@ function heard(w, d) {
 function fill(key, pcm) { pcms.set(key, pcm); for (const t of tapes.values()) for (const c of t.chunks) if (c.key === key) c.pcm ||= pcm; } // a refrain is voiced once
 function pump() {
   for (const w of engine.workers) {
-    if (w.job) continue; const job = nextJob() || warmUp(w); if (!job) continue;
+    if (w.job || w.retired) continue; const job = nextJob() || warmUp(w); if (!job) continue;
     making.add(job.key); w.job = job; w.since = performance.now(); give(w, job);
   }
 }
@@ -355,7 +402,7 @@ async function write(prompt, base, words) {
     if (!tapes.has(id)) return; const st = parse(raw, base, done), old = t.story;
     st.narrator = old.narrator; // a voice, once given, stays: some of its lines are already spoken
     for (const c of st.cast) { const was = old.cast.find(o => o.name === c.name) || { voice: base.voices?.[c.name]?.[0], pitch: base.voices?.[c.name]?.[1] }; if (was.voice) { c.voice = was.voice; c.pitch = was.pitch; } }
-    castVoices(st); for (const c of [st.narrator, ...st.cast]) voiceFile(c.voice).catch(() => { });
+    castVoices(st); if (engine.cloud !== "on") for (const c of [st.narrator, ...st.cast]) voiceFile(c.voice).catch(() => { });
     t.story = st; t.letters = raw.length; t.words = st.lines.reduce((n, l) => n + (l.text ? l.text.split(/\s+/).length : 0), 0);
     chunk(t); pump(); arrived(); if (st.title !== old.title) drawShelf(); paint();
   };
@@ -391,12 +438,12 @@ $("more").onclick = () => {
 const PLAY = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5v17L21 12Z"/></svg>`, PAUSE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>`;
 const clock = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 const about = s => s < 50 ? "about " + Math.max(5, Math.ceil(s / 10) * 10) + " seconds" : "about " + Math.ceil(s / 60) + (s > 60 ? " minutes" : " minute");
-const loadingText = () => engine.got < TOTAL ? (local.get("have") === PACK ? "Waking up the voices" : `Downloading the voices, first time only: ${Math.round(engine.got / 1e6)} of ${Math.round(TOTAL / 1e6)} MB`) : "Waking up the voices";
+const loadingText = () => engine.cloud === "waking" && !engine.local ? "Waking up the fast voices" : engine.got < TOTAL ? (local.get("have") === PACK ? "Waking up the voices" : `Downloading the voices, first time only: ${Math.round(engine.got / 1e6)} of ${Math.round(TOTAL / 1e6)} MB`) : "Waking up the voices";
 let painting; function paint() { painting ||= requestAnimationFrame(() => { painting = 0; draw(); }); }
 let seeking = false;
 function draw() {
   $("key").hidden = StoryWriter.ready();
-  $("size").textContent = local.get("have") === PACK ? "" : engine.state === "loading" ? loadingText() : "First time only: downloads the voices, about 105 MB. Do it on Wi-Fi, before you leave.";
+  $("size").textContent = engine.cloud === "on" ? "Fast voices are on." : engine.cloud === "waking" ? "Waking up the fast voices" : local.get("have") === PACK ? "" : engine.state === "loading" ? loadingText() : "First time only: downloads the voices, about 105 MB. Do it on Wi-Fi, before you leave.";
   for (const [id, n] of notes) { const s = stateOf(id); if (n.textContent !== s) n.textContent = s; }
   const t = P.tape; $("bar").hidden = !t; if (!t) return;
   const len = length(t) || 1, at = now(); let x = 0; const runs = [];
@@ -410,7 +457,7 @@ function draw() {
   else if (P.on && !P.sounding) {
     if (engine.state === "loading") msg = loadingText(); else if (!t.chunks.length) msg = "Claude is writing the first lines"; else if (L > 0) { msg = `Starts by itself in ${about(L)} `; if (t.chunks[P.i]?.pcm && L > 5) act = "Start now"; } else msg = "Voicing the first lines";
   }
-  if (st.dataset.m !== msg + act) { st.dataset.m = msg + act; st.textContent = msg; if (act) st.append(el("button", { className: "txt", textContent: act, onclick() { if (act === "Start now") { P.force = true; sound(); } else { engine.workers.forEach(w => w.terminate()); engine.workers = []; engine.state = "off"; startEngine(); } } })); }
+  if (st.dataset.m !== msg + act) { st.dataset.m = msg + act; st.textContent = msg; if (act) st.append(el("button", { className: "txt", textContent: act, onclick() { if (act === "Start now") { P.force = true; sound(); } else { engine.workers.forEach(w => w.terminate()); Object.assign(engine, { workers: [], state: "off", cloud: "off", local: false }); startEngine(); } } })); }
   $("save").hidden = !full; $("more").disabled = t.writing;
 }
 function stateOf(id) {
@@ -464,7 +511,8 @@ drawShelf(); fetch("example.json").then(r => r.json()).then(d => { example = d; 
 // Have the voices awake before they are needed. The first time that is a large download: start at once on a computer,
 // but wait for a sign of interest on a phone or a metered connection.
 const link = navigator.connection || {};
-if (local.get("have") === PACK || !(phone || link.saveData || link.type === "cellular")) startEngine();
+readLink();
+if (cloudKey() || local.get("have") === PACK || !(phone || link.saveData || link.type === "cellular")) startEngine();
 if (navigator.serviceWorker) {
   navigator.serviceWorker.register("sw.js").catch(() => { });
   // A newer version of the site has arrived. If it can't be shown now, it is used on the next visit.
