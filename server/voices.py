@@ -19,10 +19,17 @@ def fetch_weights():
         hf_hub_download("hexgrad/Kokoro-82M", f, local_dir=WEIGHTS)
 
 
+def fetch_ears():
+    import whisper
+    whisper.load_model("small.en", device="cpu", download_root=WEIGHTS)
+
+
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("torch==2.8.0", "kokoro==0.9.4", "numpy", "phonemizer-fork", "espeakng-loader", "huggingface_hub", "uvicorn")
     .run_function(fetch_weights)
+    .pip_install("openai-whisper==20250625")
+    .run_function(fetch_ears)
     .add_local_dir(VOICES, "/voices", ignore=["samples/**"])
 )
 app = modal.App("kids-stories-voices", image=image)
@@ -100,6 +107,18 @@ def singer(pipe):
         except Exception as e: pipe.send(repr(e))
 
 
+def listener(pipe):
+    """Turns a spoken story idea into text, for browsers that can't do that themselves."""
+    import numpy as np, whisper
+    model = whisper.load_model("small.en", device="cuda", download_root=WEIGHTS)
+    hear = lambda pcm: model.transcribe(np.frombuffer(pcm, np.int16).astype(np.float32) / 32768, language="en", temperature=0, condition_on_previous_text=False)
+    hear(bytes(32000)); pipe.send("ready")
+    while True:
+        pcm = pipe.recv()
+        try: pipe.send(" ".join(s["text"].strip() for s in hear(pcm)["segments"] if s["no_speech_prob"] < .6).encode())
+        except Exception as e: pipe.send(repr(e))
+
+
 LABEL = os.environ.get("VOICES_LABEL", "voices")  # part of the address, set by deploy.sh
 
 
@@ -120,13 +139,17 @@ class Voices:
         ctx, self.crew, pipes = multiprocessing.get_context("spawn"), queue.LifoQueue(), []
         for _ in range(CREW):
             ours, theirs = ctx.Pipe(); ctx.Process(target=singer, args=(theirs,), daemon=True).start(); pipes.append(ours)
+        ours, theirs = ctx.Pipe(); ctx.Process(target=listener, args=(theirs,), daemon=True).start()
         for p in pipes: self.styles = set(p.recv()); self.crew.put(p)
+        self.ears = queue.LifoQueue(); ours.recv(); self.ears.put(ours)
 
-    def say(self, *job):
-        pipe = self.crew.get()  # waits for one that is free
+    def say(self, *job): return self.ask(self.crew, job)
+
+    def ask(self, crew, job):
+        pipe = crew.get()  # waits for one that is free
         try: pipe.send(job); out = pipe.recv()
         except (EOFError, OSError): os._exit(1)  # one has died: Modal starts a fresh container and the page reconnects
-        self.crew.put(pipe)
+        crew.put(pipe)
         if isinstance(out, str): raise RuntimeError(out)
         return out
 
@@ -153,7 +176,12 @@ class Voices:
             body, more = b"", True
             while more:
                 m = await receive(); body += m.get("body", b""); more = m.get("more_body", False)
-                if len(body) > 8192 or m["type"] == "http.disconnect": return await reply(413)
+                sound = body[:1] == b"A" and hmac.compare_digest(body[1:33], code)  # speech: A, the code, then 16-bit audio at 16 kHz
+                if len(body) > (1_100_000 if sound else 8192) or m["type"] == "http.disconnect": return await reply(413)
+            if body[:1] == b"A" and not sound: return await reply(401)
+            if sound:
+                try: return await reply(200, await to_thread.run_sync(self.ask, self.ears, body[33:33 + (len(body) - 33) // 2 * 2]))
+                except Exception as e: print("could not listen:", repr(e)); return await reply(500)
             try:
                 q = json.loads(body)
                 if not hmac.compare_digest(str(q.get("code", "")).encode(), code): return await reply(401)

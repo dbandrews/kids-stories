@@ -38,6 +38,7 @@ fieldset{border:0;padding:0;margin:18px 0 0}legend{padding:0;font:600 18px Grand
 .note{background:var(--fill);border-radius:14px;padding:12px 16px;font-size:15px}
 #mic{display:flex;align-items:center;gap:10px;margin-top:8px;padding:8px 18px 8px 12px}#mic svg{width:24px;fill:var(--redtext)}
 #mic[aria-pressed=true]{background:var(--red);color:#fff}#mic[aria-pressed=true] svg{fill:#fff}
+#fastnote:not(:has(>:not([hidden]))){display:none}#linkbox{width:min(520px,calc(100vw - 24px));border:0;border-radius:20px;padding:22px 20px;background:var(--bg);color:var(--ink);box-shadow:0 12px 50px #0006}#linkbox::backdrop{background:#0b161dA6}#linkbox input{width:100%;min-height:50px;border:2px solid var(--line);border-radius:14px;background:var(--bg);padding:8px 14px}#linkbox .go{width:auto;flex:1}#linkbox .row button{min-height:52px}
 #shelf{list-style:none;margin:10px 0 0;padding:0}#shelf li{display:flex;gap:6px;align-items:center;border-top:1px solid var(--line)}
 #shelf .open{flex:1;background:none;text-align:left;padding:13px 0;border-radius:0}#shelf b{display:block;font:600 19px/1.25 Grandstander,sans-serif}#shelf .on b{color:var(--redtext)}
 #shelf .x{background:none;padding:8px 10px;font-size:15px;color:var(--soft)}
@@ -58,6 +59,7 @@ fieldset{border:0;padding:0;margin:18px 0 0}legend{padding:0;font:600 18px Grand
   <button class="go" id="write">Make a story</button>
   <p class="soft" id="key" hidden>Claude writes the stories with your own Anthropic API key. You are asked for it the first time.</p>
   <p class="soft" id="size"></p>
+  <div class="note" id="fastnote"><p id="slow" hidden></p><button type="button" class="link" id="fast" hidden></button></div>
   <p class="note" id="err" role="alert" hidden></p>
  </form>
  <h2 style="margin-top:34px">Your stories</h2><ul id="shelf"></ul>
@@ -88,6 +90,10 @@ fieldset{border:0;padding:0;margin:18px 0 0}legend{padding:0;font:600 18px Grand
 #pick .scene{font:600 19px/1.25 Grandstander,sans-serif;padding-top:20px;border:0}#picklist>.cue{background:var(--fill);border:0;border-radius:12px;padding:8px 12px;margin:4px 0}#picklist>.cue button{background:var(--bg)}
 #pick .find{border:0;flex-wrap:nowrap}#pick .find input{flex:1;min-height:50px;border:2px solid var(--line);border-radius:14px;background:var(--bg);padding:8px 14px}#pick .found{display:block;border:0}
 </style>
+<dialog id="linkbox" aria-labelledby="linktitle"><form id="linkform" style="margin:0"><h2 id="linktitle">Connect the fast voices</h2>
+ <p>Paste the private link that was made when the voices were set up on Modal. This browser remembers it. A private tab forgets it when you close it.</p>
+ <input type="password" id="link" aria-label="Private link" autocomplete="off" spellcheck="false"><p class="soft" id="linksaid" role="status"></p>
+ <div class="row"><button class="go">Connect</button><button type="button" id="linkno">Cancel</button></div></form></dialog>
 <dialog id="pick" aria-labelledby="picktitle"><header><h2 id="picktitle"></h2><button type="button" id="pickdone">Done</button></header><ul id="picklist"></ul></dialog>
 <audio id="audio" preload="auto"></audio>
 <script src="voices.js"></script><script src="writer.js"></script><script src="sounds.js"></script><script src="app.js"></script>

@@ -20,7 +20,7 @@ The key is kept in your browser and sent only to `api.anthropic.com`. Browser st
 
 ### Speaking the idea
 
-This uses the browser's own speech recognition, so the button only shows where there is one (Chrome, Edge, Safari). Some browsers, Chrome among them, send the recording to their maker to turn it into text.
+Chrome, Edge and Safari use the browser's own speech recognition; some, Chrome among them, send the recording to their maker. Firefox has none that works everywhere, so there the page records, and your own GPU turns it into text with [Whisper](https://github.com/openai/whisper). That needs the fast voices below.
 
 ## Sound effects
 
@@ -40,7 +40,7 @@ All 28 American and British Kokoro voices were measured, and the cast was picked
 
     sh server/deploy.sh
 
-Three copies work side by side, so many lines are voiced at once. It prints a private link. Open that once in each browser that should use the GPU. It holds the address and the code, so keep it to yourself; both are also in `.env.voices`, which git ignores. Delete that file and deploy again to get new ones. To go back to the device's own voices, open the site with `#voices=off` at the end of the address.
+Three copies work side by side, so many lines are voiced at once. It prints a private link. Open that once in each browser that should use the GPU, or press **Connect the fast voices** on the page and paste it. A private window forgets it when closed. It holds the address and the code, so keep it to yourself; both are also in `.env.voices`, which git ignores. Delete that file and deploy again to get new ones. To go back to the device's own voices, open the site with `#voices=off` at the end of the address.
 
 - Opening the site wakes the GPU, and it goes back to sleep five minutes after the last request. You pay Modal while it is awake.
 - `routing_region` and `compute_region` are set to the US west coast. Change them to somewhere near you: distance matters more than the size of the GPU.

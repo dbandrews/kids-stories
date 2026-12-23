@@ -110,12 +110,20 @@ async function ask(body, ms) {
   const [host, code] = cloudKey().split(":"), r = await fetch(`https://${host}.modal.direct/`, { method: "POST", body: JSON.stringify({ code, ...body }), signal: AbortSignal.timeout(ms) });
   if (!r.ok) throw Object.assign(new Error("fast voices: " + r.status), { status: r.status }); const b = await r.arrayBuffer(); heardCloud = Date.now(); return b;
 }
+function connect(text) { // takes the whole private link, or just the end of it
+  const m = String(text).trim().match(/(?:^|#voices=)([a-z0-9.-]+:[0-9a-f]{32})$/); if (!m) return false;
+  local.set("cloud", m[1]); lostCloud = 0; refused = false; if (engine.cloud !== "off") dropCloud(); startEngine(); return true;
+}
+let refused = false;
+$("fast").onclick = () => { $("linksaid").textContent = refused ? "The last link was refused. Paste a newer one." : ""; $("link").value = ""; $("linkbox").showModal(); };
+$("linkno").onclick = () => $("linkbox").close();
+$("linkform").onsubmit = e => { e.preventDefault(); if (connect($("link").value)) $("linkbox").close(); else { $("linksaid").textContent = "That isn't a fast voices link. It ends with #voices= and a long code."; $("link").focus(); } };
 async function wakeCloud() {
   if (engine.cloud !== "off") return; engine.cloud = "waking"; if (!engine.workers.length) engine.state = "loading"; paint();
   // Asleep, it refuses requests while it starts, which takes some seconds: keep asking. This device can begin meanwhile, but
   // only downloads its own voices when the wait gets long.
   const slow = setTimeout(startLocal, local.get("have") === PACK ? 1200 : 25000), since = Date.now();
-  try { for (;;) try { await ask({ wake: true }, 20000); break; } catch (e) { if (e.status === 401 || !navigator.onLine || engine.cloud !== "waking" || Date.now() - since > 60000) throw e; await wait(400); } } catch (e) { clearTimeout(slow); console.warn(e.message); lostCloud = Date.now(); if (engine.cloud === "waking") { engine.cloud = "off"; startLocal(); } return; }
+  try { for (;;) try { await ask({ wake: true }, 20000); break; } catch (e) { if (e.status === 401 || !navigator.onLine || engine.cloud !== "waking" || Date.now() - since > 60000) throw e; await wait(400); } } catch (e) { clearTimeout(slow); console.warn(e.message); lostCloud = Date.now(); if (e.status === 401) refused = true; if (engine.cloud === "waking") { engine.cloud = "off"; startLocal(); } return; }
   clearTimeout(slow); if (engine.cloud !== "waking") return;
   engine.cloud = "on"; engine.state = "ready"; engine.mode = "cloud"; retire(engine.workers);
   for (let i = 0; i < LANES; i++) engine.workers.push(lane());
@@ -164,7 +172,7 @@ async function startLocal() {
   engine.settled = true; if (!engine.workers.some(w => w.mode !== "cloud")) engine.local = false; paint();
 }
 addEventListener("pagehide", () => local.set("trying", 0)); // leaving while the voices wake up is not a crash
-const idle = () => !P.tape && $("err").hidden && !document.querySelector("dialog[open]") && document.activeElement !== $("idea");
+const idle = () => !P.tape && $("mic").getAttribute("aria-pressed") !== "true" && !$("mic").disabled && $("err").hidden && !document.querySelector("dialog[open]") && document.activeElement !== $("idea");
 function reopen() { // sw.js makes threads possible from the second time the page is opened, so on the very first visit open it again
   if (window.crossOriginIsolated || !navigator.serviceWorker?.controller || !idle()) return false;
   try { if (sessionStorage.getItem("st.again")) return false; sessionStorage.setItem("st.again", 1); } catch { return false; }
@@ -475,6 +483,8 @@ let painting; function paint() { painting ||= requestAnimationFrame(() => { pain
 let seeking = false;
 function draw() {
   $("key").hidden = StoryWriter.ready();
+  $("fast").hidden = engine.cloud !== "off"; $("fast").textContent = !cloudKey() ? "Connect the fast voices" : refused ? "The fast voices refused this link. Connect again" : "Connect the fast voices again";
+  $("slow").hidden = engine.cloud !== "off"; $("slow").textContent = cloudKey() ? "The fast voices can't be reached, so this device is making the voices." : "This device is making the voices. That can take a minute or more for a story.";
   $("size").textContent = engine.cloud === "on" ? "Fast voices are on." : engine.cloud === "waking" ? "Waking up the fast voices" : local.get("have") === PACK ? "" : engine.state === "loading" ? loadingText() : "First time only: downloads the voices, about 105 MB. Do it on Wi-Fi, before you leave.";
   for (const [id, n] of notes) { const s = stateOf(id); if (n.textContent !== s) n.textContent = s; }
   const t = P.tape; $("bar").hidden = !t; if (!t) return;
@@ -549,22 +559,57 @@ function search(t, i, swap) {
 }
 
 /* ---------- saying the idea instead of typing it ---------- */
-const Listener = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (Listener) {
-  const b = $("mic"), text = $("idea"), HINT = "Say your idea"; let rec, stop, before = ""; b.hidden = false;
+// The browser's own speech recognition where there is one, as the words then appear while they are spoken. Elsewhere (Firefox)
+// it records, and the same graphics card that makes the fast voices writes it down.
+let Listener = /Firefox/.test(navigator.userAgent) ? null : window.SpeechRecognition || window.webkitSpeechRecognition;
+async function record(b, show, done) { // resolves to a function that stops it
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const ctx = new AudioContext(), meter = ctx.createAnalyser(), level = new Float32Array(meter.fftSize), r = new MediaRecorder(stream), parts = []; ctx.createMediaStreamSource(stream).connect(meter);
+  let floor = 1, spoke = 0, last = performance.now(); const began = last; let cancelled = false;
+  const timer = setInterval(() => { // ends by itself after a pause
+    meter.getFloatTimeDomainData(level); const v = Math.sqrt(level.reduce((s, x) => s + x * x, 0) / level.length), t = performance.now(); floor = Math.min(floor * 1.01, Math.max(v, .002));
+    if (v > Math.max(.01, floor * 3)) { spoke += 100; last = t; } if (spoke > 300 && t - last > 2000 || !spoke && t - began > 9000 || t - began > 30000) end();
+  }, 100);
+  const end = drop => { cancelled ||= drop === true; if (r.state !== "inactive") r.stop(); };
+  r.ondataavailable = e => parts.push(e.data);
+  r.onstop = async () => {
+    clearInterval(timer); stream.getTracks().forEach(t => t.stop()); ctx.close(); if (cancelled) return;
+    let words = "", why = "Nothing was heard. Tap the button and say your idea."; b.disabled = true; $("miclabel").textContent = "Writing it down";
+    try {
+      const x = (await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await new Blob(parts, { type: r.mimeType }).arrayBuffer())).getChannelData(0).subarray(0, 16000 * 31), [host, code] = cloudKey().split(":");
+      const body = new Uint8Array(33 + x.length * 2), v = new DataView(body.buffer); body.set(new TextEncoder().encode("A" + code)); for (let i = 0; i < x.length; i++) v.setInt16(33 + i * 2, Math.max(-1, Math.min(1, x[i])) * 32767, true);
+      for (const until = Date.now() + 40000; ;) try { // it may still be waking up
+        const a = await fetch(`https://${host}.modal.direct/`, { method: "POST", body, signal: AbortSignal.timeout(20000) }); if (!a.ok) throw Object.assign(new Error(), { status: a.status }); words = (await a.text()).trim(); heardCloud = Date.now(); break;
+      } catch (e) { if (e.status && e.status !== 503 || Date.now() > until) throw e; await wait(500); }
+    } catch (e) { console.warn(e.message); why = e.status === 401 ? "The fast voices refused this link. Connect them again to speak your idea." : "Couldn't write that down. Try again."; }
+    b.disabled = false; done(words, why);
+  };
+  r.start(); show(true); return end;
+}
+{
+  const b = $("mic"), text = $("idea"), HINT = "Say your idea"; let rec, stop, before = "", taping, starting; b.hidden = false;
+  const add = heard => { heard = heard.charAt(0).toUpperCase() + heard.slice(1); text.value = [before, heard].filter(Boolean).join(before && !/[.!?]$/.test(before) ? ". " : " ").slice(0, 1500); };
+  const tape = async () => {
+    if (taping) return taping(); if (starting) return; if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return say("This browser can't record.");
+    if (!cloudKey()) { $("fast").click(); $("linksaid").textContent = "In this browser, speaking your idea needs the fast voices."; return; }
+    if (P.on) press(); say(""); soon(); before = text.value.trim(); starting = true;
+    try { taping = await record(b, show, (words, why) => { taping = null; show(false); if (words) { add(words); local.set("draft", text.value); $("write").focus(); } else say(why); }); }
+    catch (e) { say(e.name === "NotAllowedError" ? WHY["not-allowed"] : e.name === "NotFoundError" ? WHY["audio-capture"] : "The microphone didn't start. Try again."); }
+    starting = false;
+  };
   const show = on => { b.setAttribute("aria-pressed", on); $("miclabel").textContent = on ? "Listening. Tap to finish" : HINT; };
   const WHY = { "not-allowed": "The microphone is blocked. Allow it for this site in the browser's settings.", "service-not-allowed": "This browser doesn't allow speech input here.", "audio-capture": "No microphone was found.", network: "Speech input needs an internet connection." };
   b.onclick = () => {
-    if (rec) return rec.stop(); if (P.on) press(); say(""); soon(); // the story would talk over them, and both ends can wake up meanwhile
+    if (rec) return rec.stop(); if (!Listener) return tape(); if (P.on) press(); say(""); soon(); // the story would talk over them, and both ends can wake up meanwhile
     const r = rec = new Listener(); Object.assign(r, { lang: /^en/i.test(navigator.language) ? navigator.language : "en-US", interimResults: true, continuous: true });
     before = text.value.trim(); let heard = "";
     const rest = ms => { clearTimeout(stop); stop = setTimeout(() => r.stop(), ms); }; // ends by itself after a pause
-    r.onresult = e => { heard = [...e.results].map(x => x[0].transcript.trim()).join(" ").trim(); heard = heard.charAt(0).toUpperCase() + heard.slice(1); text.value = [before, heard].filter(Boolean).join(before && !/[.!?]$/.test(before) ? ". " : " ").slice(0, 1500); rest(2500); };
-    r.onerror = e => { if (WHY[e.error]) say(WHY[e.error]); else if (e.error === "no-speech") say("Nothing was heard. Tap the button and say your idea."); };
+    r.onresult = e => { heard = [...e.results].map(x => x[0].transcript.trim()).join(" ").trim(); add(heard); rest(2500); };
+    r.onerror = e => { if (/^(network|service-not-allowed|language-not-supported)$/.test(e.error)) { Listener = null; say("Tap the button once more, and say your idea."); return; } if (WHY[e.error]) say(WHY[e.error]); else if (e.error === "no-speech") say("Nothing was heard. Tap the button and say your idea."); };
     r.onend = () => { clearTimeout(stop); if (rec !== r) return; rec = null; show(false); local.set("draft", text.value); if (heard) $("write").focus(); };
     try { r.start(); show(true); rest(9000); } catch { rec = null; show(false); say("Speech input didn't start. Try again."); }
   };
-  $("form").addEventListener("submit", () => { const r = rec; if (r) { rec = null; clearTimeout(stop); r.onresult = null; r.abort(); show(false); } });
+  $("form").addEventListener("submit", () => { if (taping) { taping(true); taping = null; show(false); } const r = rec; if (r) { rec = null; clearTimeout(stop); r.onresult = null; r.abort(); show(false); } });
   show(false);
 }
 
