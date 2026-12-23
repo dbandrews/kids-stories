@@ -597,8 +597,9 @@ readLink();
 if (cloudKey() || local.get("have") === PACK || !(phone || link.saveData || link.type === "cellular")) startEngine();
 if (navigator.serviceWorker) {
   navigator.serviceWorker.register("sw.js").catch(() => { });
-  // A newer version of the site has arrived. If it can't be shown now, it is used on the next visit.
-  navigator.serviceWorker.onmessage = ({ data }) => { if (data === "updated" && performance.now() < 20000 && idle()) location.reload(); };
+  // A tab left open for a while looks for a newer version when it is shown again, and opens it unless something is going on.
+  let looked = Date.now(); document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - looked > 600000) { looked = Date.now(); navigator.serviceWorker.controller?.postMessage("look"); } });
+  navigator.serviceWorker.onmessage = ({ data }) => { if (data === "updated" && Date.now() - looked < 20000 && idle() && !$("idea").value) location.reload(); };
 }
 window.storyTheatre = { P, engine, tapes, play, startEngine, track, mixed }; // for the scripts in tools/
 }
