@@ -95,7 +95,7 @@ async function keepVoices() { // for making stories without a connection later o
 const cores = navigator.hardwareConcurrency || 2, THREADS = window.crossOriginIsolated ? Math.max(Math.min(4, cores), phone ? 0 : Math.min(8, cores >> 1)) : 1;
 const noGpu = () => Date.now() - local.get("noGpu", 0) < 7 * 864e5; // after a graphics crash, try again in a week
 
-// Fast voices: the same Kokoro on a graphics card at Modal (server/voices.py). A browser is connected to it by opening the
+// Fast voices: the same characters on a graphics card at Modal (server/voices.py), where they also act out each line's feeling. A browser is connected to it by opening the
 // link that server/deploy.sh prints, which leaves "address:code" in this browser. Without it, or when it can't be reached,
 // the voices run on this device.
 const cloudKey = () => local.get("cloud", ""), LANES = 10, NAP = 280000; // the card goes to sleep five minutes after the last request
@@ -122,7 +122,7 @@ async function wakeCloud() {
   if (engine.cloud !== "off") return; engine.cloud = "waking"; if (!engine.workers.length) engine.state = "loading"; paint();
   // Asleep, it refuses requests while it starts, which takes some seconds: keep asking. This device can begin meanwhile, but
   // only downloads its own voices when the wait gets long.
-  const slow = setTimeout(startLocal, local.get("have") === PACK ? 1200 : 25000), since = Date.now();
+  const slow = setTimeout(startLocal, local.get("have") === PACK ? 12000 : 25000), since = Date.now();
   try { for (;;) try { await ask({ wake: true }, 20000); break; } catch (e) { if (e.status === 401 || !navigator.onLine || engine.cloud !== "waking" || Date.now() - since > 60000) throw e; await wait(400); } } catch (e) { clearTimeout(slow); console.warn(e.message); lostCloud = Date.now(); if (e.status === 401) refused = true; if (engine.cloud === "waking") { engine.cloud = "off"; startLocal(); } return; }
   clearTimeout(slow); if (engine.cloud !== "waking") return;
   engine.cloud = "on"; engine.state = "ready"; engine.mode = "cloud"; retire(engine.workers);
@@ -131,8 +131,8 @@ async function wakeCloud() {
 }
 const lane = () => ({ // looks like a worker to the rest of the page
   mode: "cloud", speed: 7, used: true, voices: { has: () => true, add() { } }, terminate() { },
-  async postMessage({ text, voice, pitch, speed }) {
-    const t = performance.now(), one = () => ask({ text, voice, pitch, speed }, 30000);
+  async postMessage({ text, voice, pitch, speed, feel }) {
+    const t = performance.now(), one = () => ask({ text, voice, pitch, speed, feel }, 30000);
     try { const pcm = new Int16Array(await one().catch(one)); heard(this, { type: "audio", pcm, ms: performance.now() - t }); }
     catch (e) {
       console.warn(e.message); if (e.status && e.status !== 401) return heard(this, {}); // it can't voice this piece
@@ -215,7 +215,7 @@ function pump() {
 function warmUp(w) { const text = (w.mode === "gpu" ? ["The dragon froze outside the school gate.", "Nobody at all said a word."] : ["Once upon a time."])[w.warm ||= 0]; if (text && !w.used) { w.warm++; return { key: "warm", warm: true, text, voice: "af_heart", pitch: 1, speed: .85 }; } }
 async function give(w, job) {
   let style; try { if (!w.voices.has(job.voice)) style = await voiceFile(job.voice); } catch { return heard(w, {}); }
-  w.voices.add(job.voice); w.postMessage({ type: "speak", id: job.key, text: job.text, voice: job.voice, style, pitch: job.pitch, speed: job.speed });
+  w.voices.add(job.voice); w.postMessage({ type: "speak", id: job.key, text: job.text, voice: job.voice, style, pitch: job.pitch, speed: w.mode === "cloud" ? job.speed : job.speed * (FEELINGS[job.feel] || 1), feel: job.feel });
 }
 function nextJob() { // what is playing comes first, then the other stories in the order they were asked for
   const open = c => !c.pcm && !making.has(c.key);
@@ -254,10 +254,10 @@ function chunk(t) {
     const v = voiceOf(st, ln.who), speed = +(base * (KINDS[v.kind]?.pace || 1)).toFixed(3);
     const pieces = split(ln.text, n, ln.open); n += pieces.length;
     const first = pieces.length ? spots : []; if (pieces.length) spots = [];
-    return pieces.map((text, k) => { const key = [v.voice, v.pitch, speed, text].join("|"), c = old.get(key) || { key, text, voice: v.voice, pitch: v.pitch, speed }; old.delete(key); c.li = li; c.pcm ||= pcms.get(key);
+    return pieces.map((text, k) => { const key = [v.voice, v.pitch, speed, text, ...(ln.feel ? [ln.feel] : [])].join("|"), c = old.get(key) || { key, text, voice: v.voice, pitch: v.pitch, speed, feel: ln.feel }; old.delete(key); c.li = li; c.pcm ||= pcms.get(key);
       c.pre = 0; c.bed = bed; c.spots = k ? [] : first.map(s => { const at = c.pre; c.pre += Sounds.lead(s); return { id: s.id, at }; }); return c; });
   });
-  t.chunks.forEach((c, i) => { const n = t.chunks[i + 1]; c.gap = !n ? .8 : n.li === c.li ? .28 : st.lines.slice(c.li, n.li).some(l => l.scene !== undefined) ? 1.6 : .55; });
+  t.chunks.forEach((c, i) => { const n = t.chunks[i + 1]; c.gap = !n ? .8 : n.li === c.li ? .28 : n.li === c.li + 1 && st.lines[n.li].who === st.lines[c.li].who ? .4 : st.lines.slice(c.li, n.li).some(l => l.scene !== undefined) ? 1.6 : .55; });
 }
 const secs = c => (c.pcm ? c.pcm.length / RATE : c.text.length / (18.5 * c.speed)) + c.gap + (c.pre || 0);
 const length = t => t.chunks.reduce((s, c) => s + secs(c), 0);
@@ -381,20 +381,30 @@ What makes it good:
 - The title and names are fresh. Avoid Luna, Lily, Mabel, Max, Oliver, Milo, Pip and Finn unless the idea uses them.
 
 Written for the ear:
-- Natural spoken sentences. No emoji, asterisks, stage directions, brackets, ALL CAPS or sound effects spelled with strings of letters. Write numbers as words.
+- Natural spoken sentences. No emoji, asterisks, stage directions, brackets, ALL CAPS or sound effects spelled with strings of letters inside the spoken words. Write numbers as words.
 - Never ask the listener to look at, draw or hold something.
-- Do not tag dialogue with "said X", since each voice is different. Let the narrator describe actions and scene instead.`;
+- Do not tag dialogue with "said X", since each voice is different. Let the narrator describe actions and scene instead.
+
+Directing the voices. You are also the director: these voices can act, and they do what the word in brackets at the start of each line tells them.
+- Give every line one feeling from this list: ${Object.keys(FEELINGS).join(", ")}.
+- Choose what this character feels at this very moment, from what has just happened to them and what they want, not from the mood of the whole story. Two characters in the same moment often feel different things.
+- Make the words carry the same feeling, because the voices also take their cue from them. Excited: quick, tumbling, exclamation marks. Scared or worried: short, broken off, "I... I think it moved." Sad or sleepy: slow and plain, long soft vowels. Grumpy: clipped. Curious: questions.
+- When a feeling turns partway through a speech, end the line there and start a new line for the same character with the new feeling.
+- Let feelings build and change. A character goes, say, from curious to worried to scared to relieved. Keep shouting, angry and scared for the moments that earn them, and never use the same feeling for more than two lines in a row by the same character.
+- The Narrator acts too, always on the listener's side: mysterious or whispering when something creeps closer, excited in a chase, playful at the silly parts, gentle when someone is sad. Use warm for the plain telling in between, for fewer than half of the Narrator's lines.
+- whispering is for secrets and hiding, shouting for calling across a distance or over a noise.
+- Give each character a usual way of feeling that fits who they are, and one moment that surprises us by breaking it.`;
 const FORMAT = `Reply with only the script, starting at once, one item per line, in exactly this order and format, leaving no part out:
 TITLE: a short title
-Narrator: the opening line, a single sentence of five to ten words
+Narrator (feeling): the opening line, a single sentence of five to ten words
 CAST: Name | kind | who they are in a few words
 (two to four CAST lines. kind is one of: ${Object.keys(KINDS).join(", ")}. "tiny" is a squeaky small creature and "big" a deep-voiced large one. Use a different kind for each.)
 LEARN: what the child will learn, in under twelve words
 SCENE: scene title
-Narrator: words the narrator speaks
-Name: words that character speaks
-(scenes and lines continue to the end. Names match the CAST lines exactly. Each line is one to four sentences. Only the Narrator and the cast speak.)
-Narrator: the last line of all, always the Narrator, asking the passengers one open question about the story to chat about on the way`;
+Narrator (feeling): words the narrator speaks
+Name (feeling): words that character speaks
+(scenes and lines continue to the end. Names match the CAST lines exactly, and the bracket after the name holds one feeling from the list and nothing else. Each line is one to four sentences. Only the Narrator and the cast speak.)
+Narrator (feeling): the last line of all, always the Narrator, asking the passengers one open question about the story to chat about on the way`;
 const effects = scenes => { const { spots, beds } = Sounds.names(); return !spots.length ? "" : `
 
 Sound effects are mixed in under the voices. Add them as lines of their own:
@@ -417,16 +427,16 @@ function brief(o) {
 function parse(raw, base, done) {
   const st = { ...base, title: "", learn: "", cast: [], lines: [] }, rows = raw.split("\n"), last = done ? -1 : rows.length - 1; // the last row is still being written
   rows.forEach((r, i) => {
-    r = r.replace(/^[\s>*#-]+/, "").replace(/\*\*/g, "").trim(); const m = r.match(/^([^:|]{1,40}):\s*(.*)$/), k = m?.[1].trim(), v = m?.[2].trim();
+    r = r.replace(/^[\s>*#-]+/, "").replace(/\*\*/g, "").trim(); const m = r.match(/^([^:|()]{1,40})(?:\(([^:|()]{0,40})\)\s*)?:\s*(.*)$/), k = m?.[1].trim(), v = m?.[3].trim(), feel = m?.[2] && { feel: feelingOf(m[2]) };
     const c = m && st.cast.find(c => c.name.toLowerCase() === k.toLowerCase()), who = c ? c.name : /^narrator$/i.test(k) ? "Narrator" : "";
-    if (i === last) { if (who && v) st.lines.push({ who, text: v, open: true }); return; }
-    if (!m) { const l = st.lines.findLast(l => l.text); if (r && l && !/^```/.test(r)) st.lines.push({ who: l.who, text: r }); return; }
+    if (i === last) { if (who && v) st.lines.push({ who, ...feel, text: v, open: true }); return; }
+    if (!m) { const l = st.lines.findLast(l => l.text); if (r && l && !/^```/.test(r)) st.lines.push({ who: l.who, ...(l.feel && { feel: l.feel }), text: r }); return; }
     const f = v.split("|").map(s => s.trim()); if (!v) return;
     if (k === "TITLE") st.title = v; else if (k === "LEARN") st.learn = v;
     else if (k === "CAST") { if (f[0] && st.cast.length < 6) st.cast.push({ name: f[0], kind: (f[1] || "").toLowerCase(), about: f[2] || "" }); }
     else if (/^(SOUND|BACKGROUND)$/.test(k)) st.lines.push({ sound: f[0].replace(/[.!]+$/, ""), ...(k === "BACKGROUND" && { bed: true }) });
     else if (k === "SCENE") st.lines.push({ scene: f[0] });
-    else st.lines.push({ who: who || "Narrator", text: who ? v : r });
+    else st.lines.push({ who: who || "Narrator", ...feel, text: who ? v : r });
   });
   return st;
 }
@@ -470,7 +480,7 @@ $("form").onsubmit = e => {
 };
 $("more").onclick = () => {
   const st = P.tape?.story; if (!st) return; if (!StoryWriter.ready()) return askKey(() => $("more").click()); const o = { idea: "", age: st.age || "5-6", theme: "auto", mood: st.mood || "adventure", mins: st.minutes || 5 }, b = brief(o);
-  const script = st.lines.filter(l => l.text).map(l => `${l.who}: ${l.text}`).join("\n");
+  const script = st.lines.filter(l => l.text).map(l => `${l.who}${l.feel ? ` (${l.feel})` : ""}: ${l.text}`).join("\n");
   write(`${b.text}\n\nThis is the next episode of a series. Ignore "Idea from the family" above. Bring back the main characters with exactly the same names, kinds and personalities, start a fresh adventure that makes sense on its own, and give it a different learning goal. The last episode was "${st.title}":\n\n${script}`, { idea: "", age: o.age, mood: o.mood, theme: "auto", minutes: o.mins, narrator: st.narrator, voices: Object.fromEntries(st.cast.map(c => [c.name, [c.voice, c.pitch]])) }, b.words);
 };
 

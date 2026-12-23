@@ -128,6 +128,17 @@ The average is better, but the rare worst case is not: each choice is final, so 
 
 `node tools/voice-review/check-cast.mjs` checks 100,000 random casts: no voice is used twice, and nobody changes voice as a script streams in or in the next episode.
 
+## Expressive voices
+
+On the GPU, ZONOS3-Mini speaks in the voice of each Kokoro character. `server/prints.json` holds a voice print for every voice and pitch the cast can use. They were made from Kokoro speech, not from recordings of people.
+
+Each feeling in `FEELINGS` (`server/voices.py`) mixes emotion settings with pace, loudness, whispering and liveliness. ZONOS3's own figures say its "angry" and "scared" are hard to recognise by emotion alone, so those lean on the rest. Tuning used five voices and three neutral sentences for each feeling:
+
+- **Clear:** across two stories written by Claude Haiku (116 pieces, 10 minutes), a recogniser got 1.3% of words wrong, mostly spelling such as "Goodnight".
+- **Different:** in the first round of tuning, "surprised" was 6 semitones above a neutral reading and "whispering" nearly 4 below, with a third less voicing. The highest feelings were turned down after that.
+- **The same person:** a voice-print check matched the lines to the right one of the five characters in every feeling but one, "sad", which was then made milder.
+- **Weakest:** "gentle", "warm" and "relieved" are close to a neutral reading, and depend mostly on the words.
+
 ## Limits
 
 - No human listening. UTMOS was trained on adult speech, so it may mark down any childlike voice, and it cannot tell whether a character is charming or right for the part.

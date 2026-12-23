@@ -70,6 +70,14 @@ function apart(a, b) { // each is [voice, pitch]
   return i === j ? 0 : parseInt(APART[APART_ORDER[i]][j], 36);
 }
 
+// How a line can be said. Claude picks one for every line; server/voices.py turns it into settings for the expressive voices.
+// The number is the talking speed for the voices on this device, which can't do more than that.
+const FEELINGS = { warm: 1, happy: 1.03, excited: 1.08, playful: 1.03, proud: .98, curious: 1, surprised: 1.05, gentle: .95, sleepy: .88, sad: .9, worried: 1, scared: 1.05, grumpy: .97, angry: 1.04, confused: .96, mysterious: .92, whispering: .95, shouting: 1.03, relieved: .96 };
+const FEELING_WORDS = [["whispering", /whisper|hush|secret/], ["shouting", /shout|yell|call|loud|bellow|roar/], ["excited", /excit|thrill|eager|cheer|triumph|delight|joyful/], ["sleepy", /sleep|drows|yawn|tired/], ["scared", /scar|afraid|fear|fright|terrif|panic/],
+  ["worried", /worr|anxi|nerv|unsure|shy|hesita|embarrass/], ["angry", /angr|furious|cross|mad\b/], ["grumpy", /grump|annoy|sulk|stubborn|bored/], ["sad", /sad|lonely|disappoint|cry|tear|sorry|guilt/], ["surprised", /surpris|amaz|astonish|shock|gasp/], ["mysterious", /myster|spook|suspens|tense|ominous|sly/],
+  ["relieved", /reliev|relief/], ["confused", /confus|puzzl/], ["curious", /curio|wonder|thought|interest/], ["proud", /proud|brave|determin|confident|bold|firm/], ["gentle", /gentl|soft|calm|kind|tender|sooth|quiet|cosy|cozy|patient/], ["playful", /play|teas|silly|cheek|funny|mischie|giggl/], ["happy", /happy|glad|joy|pleas|laugh/]];
+const feelingOf = f => { f = String(f || "").toLowerCase().trim(); return Object.hasOwn(FEELINGS, f) ? f : FEELING_WORDS.find(([, re]) => re.test(f))?.[0] || "warm"; };
+
 // Words the writer may use for a kind that isn't on the list, and where to look when a kind has run out of voices.
 const KIND_WORDS = [["grandma", /grandma|grandmother|granny|\bnan(a|ny)?\b|old (woman|lady)/], ["grandpa", /grand(pa|dad|father)|wizard|old man/], ["girl", /girl|daughter|sister|princess/], ["boy", /boy|\bson\b|brother|prince/],
   ["big", /big|giant|troll|ogre|monster|dragon|\bbear\b|deep/], ["tiny", /tiny|small|little|baby|fairy|mouse|creature/], ["woman", /woman|lady|mother|\bmum|\bmom|\baunt|queen/], ["man", /man\b|father|\bdad|uncle|\bking\b|villain|robot/]];

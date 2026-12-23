@@ -34,19 +34,19 @@ The library has 512 public-domain recordings from [FSD50K](https://zenodo.org/re
 
 All 28 American and British Kokoro voices were measured, and the cast was picked from those numbers, not by ear. See [docs/voices.md](docs/voices.md), or [listen to them](https://dbandrews.github.io/kids-stories/voices.html).
 
-## Fast voices (optional)
+## Fast, expressive voices (optional)
 
-`server/voices.py` runs the same voices on an L4 GPU at [Modal](https://modal.com). With the Modal CLI signed in:
+`server/voices.py` voices stories on an L4 GPU at [Modal](https://modal.com) with [ZONOS3-Mini](https://huggingface.co/Zyphra/ZONOS3-Mini), which can act. Claude gives every line of the script one of 19 feelings, such as `Pip (scared): I... I think it moved.`, and the server turns that into settings for the voice. Each character is a ZONOS3 version of its Kokoro voice, so it stays the same person; voices made on the device can't act. With the Modal CLI signed in:
 
     sh server/deploy.sh
 
-Three copies work side by side, so many lines are voiced at once. It prints a private link. Open that once in each browser that should use the GPU, or press **Connect the fast voices** on the page and paste it. A private window forgets it when closed. It holds the address and the code, so keep it to yourself; both are also in `.env.voices`, which git ignores. Delete that file and deploy again to get new ones. To go back to the device's own voices, open the site with `#voices=off` at the end of the address.
+The first deploy builds the voice engine, which takes about 20 minutes. Up to 16 lines are voiced at once, and Kokoro takes over any line that comes out garbled. It prints a private link. Open that once in each browser that should use the GPU, or press **Connect the fast voices** on the page and paste it. A private window forgets it when closed. It holds the address and the code, so keep it to yourself; both are also in `.env.voices`, which git ignores. Delete that file and deploy again to get new ones. To go back to the device's own voices, open the site with `#voices=off` at the end of the address.
 
 - Opening the site wakes the GPU, and it goes back to sleep five minutes after the last request. You pay Modal while it is awake.
 - `routing_region` and `compute_region` are set to the US west coast. Change them to somewhere near you: distance matters more than the size of the GPU.
 - If the GPU can't be reached, the page uses the device's own voices.
 
-Measured with headless Chrome in western North America and a stand-in for Claude that starts after 0.6 s: first word 1.1 s after pressing the button with the GPU awake. A story of 220 seconds is voiced 0.2 s after its last word is written. Waking the GPU takes about 9 s.
+Measured in western North America and a stand-in for Claude that starts after 0.6 s: with Firefox and the GPU awake, the first word comes 1.4 s after pressing the button, and a 5-minute story is fully voiced 2 s after its last word is written. Waking the GPU takes about 7 s, or up to a minute the first time after a deploy.
 
 ## Running it locally
 
