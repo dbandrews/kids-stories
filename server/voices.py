@@ -74,6 +74,32 @@ def finish(wave, pitch):
     return (a * min(.1 / (rms or 1), .95 / (peak or 1), 6) * edge * 32767).astype(np.int16)
 
 
+CREW = 3  # processes that each hold the voices and work at the same time. On an L4 three finish a story in half the time of one; a fourth adds nothing.
+
+
+def singer(pipe):
+    """One process of the crew: takes a line at a time and answers with its sound."""
+    import numpy as np, torch
+    from kokoro.model import KModel
+    model = KModel(repo_id="hexgrad/Kokoro-82M", config=f"{WEIGHTS}/config.json", model=f"{WEIGHTS}/kokoro-v1_0.pth").to("cuda").eval()
+    styles = {f[:-4]: torch.from_numpy(np.fromfile(f"/voices/{f}", np.float32).reshape(-1, 1, 256)).cuda() for f in os.listdir("/voices") if f.endswith(".bin")}
+    speak = speakers()
+
+    def say(text, voice, pitch, speed):
+        with torch.inference_mode():
+            ph = "".join(c for c in to_phonemes(text, voice[0] == "b", speak) if c in model.vocab)[:508]
+            if not ph: return finish([0.0] * 6000, 1)
+            wave = model(ph, styles[voice][min(len(ph), 509)], speed / pitch).cpu().numpy()
+        return finish(wave, pitch)
+
+    for text in ("Hello.", "Once upon a time, there was a story.", "The dragon froze outside the school gate, and nobody at all said a word. " * 2): say(text, "af_heart", 1, .85)
+    pipe.send(sorted(styles))
+    while True:
+        job = pipe.recv()
+        try: pipe.send(say(*job).tobytes())
+        except Exception as e: pipe.send(repr(e))
+
+
 LABEL = os.environ.get("VOICES_LABEL", "voices")  # part of the address, set by deploy.sh
 
 
@@ -81,7 +107,7 @@ LABEL = os.environ.get("VOICES_LABEL", "voices")  # part of the address, set by 
 # While it is asleep it answers 503 and starts to wake; the page keeps asking until it is up.
 @app.server(
     name=LABEL, env={"VOICES_LABEL": LABEL}, unauthenticated=True, port=8000,  # the code in each request is checked below
-    gpu="T4", cpu=2, memory=4096, startup_timeout=180,
+    gpu="L4", cpu=4, memory=8192, startup_timeout=180,
     secrets=[modal.Secret.from_name("kids-stories-voices")],
     routing_region="us-west", compute_region="us-west", max_containers=1,        # the most this can ever cost is one small GPU
     scaledown_window=300,    # stays awake five minutes after the last request
@@ -90,21 +116,19 @@ LABEL = os.environ.get("VOICES_LABEL", "voices")  # part of the address, set by 
 class Voices:
     @modal.enter(snap=True)
     def load(self):
-        import threading
-        import numpy as np, torch
-        from kokoro.model import KModel
-        self.torch, self.lock = torch, threading.Lock()
-        self.model = KModel(repo_id="hexgrad/Kokoro-82M", config=f"{WEIGHTS}/config.json", model=f"{WEIGHTS}/kokoro-v1_0.pth").to("cuda").eval()
-        self.styles = {f[:-4]: torch.from_numpy(np.fromfile(f"/voices/{f}", np.float32).reshape(-1, 1, 256)).cuda() for f in os.listdir("/voices") if f.endswith(".bin")}
-        self.speak = speakers()
-        for text in ("Hello.", "Once upon a time, there was a story.", "The dragon froze outside the school gate, and nobody at all said a word. " * 2): self.say(text, "af_heart", 1, .85)
+        import multiprocessing, queue
+        ctx, self.crew, pipes = multiprocessing.get_context("spawn"), queue.LifoQueue(), []
+        for _ in range(CREW):
+            ours, theirs = ctx.Pipe(); ctx.Process(target=singer, args=(theirs,), daemon=True).start(); pipes.append(ours)
+        for p in pipes: self.styles = set(p.recv()); self.crew.put(p)
 
-    def say(self, text, voice, pitch, speed):
-        with self.lock, self.torch.inference_mode():
-            ph = "".join(c for c in to_phonemes(text, voice[0] == "b", self.speak) if c in self.model.vocab)[:508]
-            if not ph: return finish([0.0] * 6000, 1)
-            wave = self.model(ph, self.styles[voice][min(len(ph), 509)], speed / pitch).cpu().numpy()
-        return finish(wave, pitch)
+    def say(self, *job):
+        pipe = self.crew.get()  # waits for one that is free
+        try: pipe.send(job); out = pipe.recv()
+        except (EOFError, OSError): os._exit(1)  # one has died: Modal starts a fresh container and the page reconnects
+        self.crew.put(pipe)
+        if isinstance(out, str): raise RuntimeError(out)
+        return out
 
     @modal.enter(snap=False)
     def listen(self):
@@ -140,6 +164,6 @@ class Voices:
             t = time.perf_counter()
             try: pcm = await to_thread.run_sync(self.say, text, voice, pitch, speed)
             except Exception as e: print("could not voice:", repr(e)); return await reply(500)  # tells the page not to wait for a reconnect
-            await reply(200, pcm.tobytes(), (time.perf_counter() - t) * 1000)
+            await reply(200, pcm, (time.perf_counter() - t) * 1000)
 
         return serve

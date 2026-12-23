@@ -6,7 +6,7 @@ const phone = /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent) || (naviga
 const plain = x => JSON.parse(JSON.stringify(x));
 
 /* ---------- choices ---------- */
-const AGES = ["3-4", "5-6", "7-8", "9-10"], MINS = [5, 7, 10];
+const AGES = ["3-4", "5-6", "7-8", "9-10"], MINS = [5, 7, 10], FX = { on: "On", off: "Off" };
 const THEMES = {
   auto: ["Best fit for the idea", "Choose the ONE learning goal that fits the idea most naturally: a fact about how the world works, or a skill for getting along and handling feelings."],
   feelings: ["Big feelings", "naming a strong feeling and finding a healthy way to handle it"],
@@ -27,8 +27,9 @@ chips("age", AGES.map(a => [a, a.replace("-", " to ")]), prefs.age || "5-6");
 chips("theme", Object.entries(THEMES).map(([k, v]) => [k, v[0]]), prefs.theme || "auto");
 chips("mood", Object.entries(MOODS).map(([k, v]) => [k, v[0]]), prefs.mood || "adventure");
 chips("mins", MINS.map(m => [m, m + " minutes"]), prefs.mins || 5);
-const summary = () => $("sum").textContent = `Ages ${picked("age").replace("-", " to ")}, ${picked("mins")} minutes, ${MOODS[picked("mood")][0].toLowerCase()}${picked("theme") === "auto" ? "" : ", " + THEMES[picked("theme")][0].toLowerCase()}`;
-$("form").addEventListener("change", () => { for (const k of ["age", "theme", "mood", "mins"]) prefs[k] = picked(k); local.set("prefs", prefs); summary(); });
+chips("fx", Object.entries(FX), prefs.fx || "on");
+const summary = () => $("sum").textContent = `Ages ${picked("age").replace("-", " to ")}, ${picked("mins")} minutes, ${MOODS[picked("mood")][0].toLowerCase()}${picked("theme") === "auto" ? "" : ", " + THEMES[picked("theme")][0].toLowerCase()}${picked("fx") === "on" ? ", with sound effects" : ""}`;
+$("form").addEventListener("change", () => { for (const k of ["age", "theme", "mood", "mins", "fx"]) prefs[k] = picked(k); local.set("prefs", prefs); summary(); });
 summary();
 $("starters").append(...[...STARTERS].sort(() => Math.random() - .5).map(t => el("button", { type: "button", textContent: t, onclick() { $("idea").value = t; local.set("draft", t); soon(); } })));
 $("idea").value = local.get("draft", ""); $("idea").oninput = () => { local.set("draft", $("idea").value); soon(); };
@@ -97,7 +98,7 @@ const noGpu = () => Date.now() - local.get("noGpu", 0) < 7 * 864e5; // after a g
 // Fast voices: the same Kokoro on a graphics card at Modal (server/voices.py). A browser is connected to it by opening the
 // link that server/deploy.sh prints, which leaves "address:code" in this browser. Without it, or when it can't be reached,
 // the voices run on this device.
-const cloudKey = () => local.get("cloud", ""), LANES = 6, NAP = 280000; // the card goes to sleep five minutes after the last request
+const cloudKey = () => local.get("cloud", ""), LANES = 10, NAP = 280000; // the card goes to sleep five minutes after the last request
 let heardCloud = 0, lostCloud = 0;
 function readLink() {
   const m = location.hash.match(/^#voices=(off$|[a-z0-9.-]+:[0-9a-f]{32}$)/); if (!m) return;
@@ -118,10 +119,10 @@ async function wakeCloud() {
   clearTimeout(slow); if (engine.cloud !== "waking") return;
   engine.cloud = "on"; engine.state = "ready"; engine.mode = "cloud"; retire(engine.workers);
   for (let i = 0; i < LANES; i++) engine.workers.push(lane());
-  engine.perSec = LANES * 6; pump(); arrived();
+  engine.perSec = LANES * 7; pump(); arrived();
 }
 const lane = () => ({ // looks like a worker to the rest of the page
-  mode: "cloud", speed: 6, used: true, voices: { has: () => true, add() { } }, terminate() { },
+  mode: "cloud", speed: 7, used: true, voices: { has: () => true, add() { } }, terminate() { },
   async postMessage({ text, voice, pitch, speed }) {
     const t = performance.now(), one = () => ask({ text, voice, pitch, speed }, 30000);
     try { const pcm = new Int16Array(await one().catch(one)); heard(this, { type: "audio", pcm, ms: performance.now() - t }); }
@@ -234,21 +235,42 @@ function split(text, n = 0, open = false) {
 }
 function chunk(t) {
   const st = t.story, old = new Map(t.chunks.map(c => [c.key, c])), base = (PACE[st.age] || .83) * (st.mood === "cosy" ? .97 : 1);
-  let n = 0;
+  let n = 0, spots = [], bed = null; t.mix = null;
   t.chunks = st.lines.flatMap((ln, li) => {
-    if (ln.scene !== undefined) return [];
+    if (ln.scene !== undefined) { bed = null; return []; } // a background lasts until the scene ends
+    if (ln.sound !== undefined) {
+      ln.id ??= Sounds.pick(ln.sound, ln.bed, st.id)?.id; const s = Sounds.get(ln.id); if (ln.bed || s?.bed) bed = s?.bed ? { id: s.id } : null; else if (s && spots.length < 2) spots.push(s);
+      if (s && !Sounds.settled(s.id)) Sounds.clip(s.id).then(() => { for (const t of tapes.values()) finished(t); arrived(); });
+      return [];
+    }
     const v = voiceOf(st, ln.who), speed = +(base * (KINDS[v.kind]?.pace || 1)).toFixed(3);
     const pieces = split(ln.text, n, ln.open); n += pieces.length;
-    return pieces.map(text => { const key = [v.voice, v.pitch, speed, text].join("|"), c = old.get(key) || { key, text, voice: v.voice, pitch: v.pitch, speed }; old.delete(key); c.li = li; c.pcm ||= pcms.get(key); return c; });
+    const first = pieces.length ? spots : []; if (pieces.length) spots = [];
+    return pieces.map((text, k) => { const key = [v.voice, v.pitch, speed, text].join("|"), c = old.get(key) || { key, text, voice: v.voice, pitch: v.pitch, speed }; old.delete(key); c.li = li; c.pcm ||= pcms.get(key);
+      c.pre = 0; c.bed = bed; c.spots = k ? [] : first.map(s => { const at = c.pre; c.pre += Sounds.lead(s); return { id: s.id, at }; }); return c; });
   });
   t.chunks.forEach((c, i) => { const n = t.chunks[i + 1]; c.gap = !n ? .8 : n.li === c.li ? .28 : st.lines.slice(c.li, n.li).some(l => l.scene !== undefined) ? 1.6 : .55; });
 }
-const secs = c => (c.pcm ? c.pcm.length / RATE : c.text.length / (18.5 * c.speed)) + c.gap;
+const secs = c => (c.pcm ? c.pcm.length / RATE : c.text.length / (18.5 * c.speed)) + c.gap + (c.pre || 0);
 const length = t => t.chunks.reduce((s, c) => s + secs(c), 0);
-const whole = t => !t.writing && t.chunks.length > 0 && t.chunks.every(c => c.pcm);
+const ready = c => !!c?.pcm && c.spots.every(s => Sounds.settled(s.id)) && (!c.bed || Sounds.settled(c.bed.id)); // its voice and its sounds are here
+const whole = t => !t.writing && t.chunks.length > 0 && t.chunks.every(ready);
+// Piece i with its sound effects mixed in, ready to play. A sound may run on under the pieces after its own, so this looks back
+// at what started earlier. Pieces made one at a time join up exactly, and end to end they are the finished track.
+const size = c => (c.pre * RATE | 0) + c.pcm.length + (c.gap * RATE | 0);
+function mixed(t, i) {
+  const c = t.chunks[i], spots = [], beds = [], n = size(c), fade = Sounds.FADE * RATE | 0;
+  for (let j = i, off = 0; j >= 0 && off < 6 * RATE; off += j > 0 && t.chunks[j - 1].pcm ? size(t.chunks[j - 1]) : 1e9, j--) for (const s of t.chunks[j].spots) spots.push({ data: Sounds.data(s.id), at: (s.at * RATE | 0) - off });
+  const since = (bed, j) => { let off = 0; while (j > 0 && t.chunks[j - 1].bed === bed) off += t.chunks[--j].pcm ? size(t.chunks[j]) : 0; return off; };
+  if (c.bed) beds.push({ data: Sounds.data(c.bed.id), at: -since(c.bed, i), end: i === t.chunks.length - 1 && !t.writing ? n : Infinity, out: fade });
+  const was = t.chunks[i - 1]?.bed; if (was && was !== c.bed) { const end = Math.min(n, fade); beds.push({ data: Sounds.data(was.id), at: -since(was, i - 1) - (t.chunks[i - 1].pcm ? size(t.chunks[i - 1]) : 0), end, out: end }); }
+  return Sounds.mix({ pre: c.pre * RATE | 0, voice: c.pcm, gap: c.gap * RATE | 0, spots, beds });
+}
+const track = t => t.mix ||= t.chunks.map((c, i) => mixed(t, i));
 function finished(t) { if (whole(t) && t.story.id !== "example" && t.story.secs !== Math.round(length(t))) { t.story.secs = Math.round(length(t)); const s = shelf.find(s => s.id === t.story.id); if (s) saveStory(t.story); local.set("done", { ...local.get("done", {}), [t.story.id]: 1 }); drawShelf(); } }
 async function tapeOf(st) {
   if (tapes.has(st.id)) return tapes.get(st.id);
+  await Sounds.load(); if (tapes.has(st.id)) return tapes.get(st.id);
   castVoices(st); const t = { story: st, chunks: [], writing: false, queued: false }; tapes.set(st.id, t); chunk(t); t.loading = true;
   if (st.id === "example") await loadExample(t);
   await Promise.all(t.chunks.map(async c => { c.pcm ||= pcms.get(c.key) || (await disk("audio", "readonly", s => s.get(c.key)))?.pcm; if (c.pcm) pcms.set(c.key, c.pcm); }));
@@ -291,11 +313,11 @@ function lead() { // seconds to wait so that playback never has to stop: plays t
   }
   return wait < .05 ? 0 : wait;
 }
-const mayPlay = () => P.tape?.chunks[P.i]?.pcm && (P.force || lead() === 0);
+const mayPlay = () => ready(P.tape?.chunks[P.i]) && (P.force || lead() === 0);
 function sound() {
-  const t = P.tape, c = t.chunks[P.i]; if (!c?.pcm) return; P.sounding = true;
-  if (whole(t)) { const at = before(t, P.i) + P.at; P.track = true; load(t.chunks.flatMap(c => [c.pcm, quiet(c.gap)]), at); }
-  else { P.track = false; load([c.pcm, quiet(c.gap)], P.at); }
+  const t = P.tape, c = t.chunks[P.i]; if (!ready(c)) return; P.sounding = true;
+  if (whole(t)) { const at = before(t, P.i) + P.at; P.track = true; load(track(t), at); }
+  else { P.track = false; load([mixed(t, P.i)], P.at); }
   P.at = 0; audio.play().catch(e => { if (e.name === "NotAllowedError") { hold(); paint(); } }); session(); paint();
 }
 function hold() { if (P.sounding) { const s = now(); P.sounding = false; place(s); } P.on = false; audio.pause(); }
@@ -309,7 +331,7 @@ const press = () => { P.on ? hold() : go(); paint(); };
 function skip(sec) { if (!P.tape?.chunks.length) return; if (P.track && P.sounding && audio.duration) { audio.currentTime = Math.max(0, Math.min(audio.duration - .2, sec)); return paint(); } const on = P.on; hold(); place(sec); if (on) { P.on = true; P.force = true; pump(); if (mayPlay()) sound(); } paint(); }
 audio.onended = () => {
   if (!P.sounding) return; P.sounding = false;
-  if (!P.track && ++P.i < P.tape.chunks.length || P.tape.writing) { P.at = 0; if (P.tape.chunks[P.i]?.pcm) sound(); else { P.force = false; pump(); paint(); } return; }
+  if (!P.track && ++P.i < P.tape.chunks.length || P.tape.writing) { P.at = 0; if (ready(P.tape.chunks[P.i])) sound(); else { P.force = false; pump(); paint(); } return; }
   P.i = 0; P.at = 0; P.on = false; paint();
   const list = shelf.map(s => s.id), next = shelf[list.indexOf(P.tape.story.id) + 1]; // roll on to the next finished story
   if (next && local.get("done", {})[next.id]) play(next.id);
@@ -365,6 +387,15 @@ Narrator: words the narrator speaks
 Name: words that character speaks
 (scenes and lines continue to the end. Names match the CAST lines exactly. Each line is one to four sentences. Only the Narrator and the cast speak.)
 Narrator: the last line of all, always the Narrator, asking the passengers one open question about the story to chat about on the way`;
+const effects = scenes => { const { spots, beds } = Sounds.names(); return !spots.length ? "" : `
+
+Sound effects are mixed in under the voices. Add them as lines of their own:
+SOUND: name of a sound (heard by itself for a moment, then under the next line. Put it right before the line that follows from it.)
+BACKGROUND: name of a sound (plays quietly under the whole scene. At most one, right after the SCENE line, and only in about half the scenes.)
+Use ${scenes + 2} to ${scenes * 2 + 1} SOUND lines in the story, at moments where something really makes that sound and hearing it adds surprise, humour or atmosphere. Never two in a row, and never before the opening line. The story must also make sense without them, so nobody mentions "a sound effect".
+Copy the names exactly from these lists, and leave a sound out when none fits.
+For SOUND: ${spots.join(", ")}.
+For BACKGROUND: ${beds.join(", ")}.`; };
 const AGE = {
   "3-4": "Ages 3 to 4: very short sentences, everyday words, a simple chain of events, lots of repetition, three characters at most.",
   "5-6": "Ages 5 to 6: short, clear sentences, one or two new words explained by the action, a clear cause and effect.",
@@ -373,7 +404,7 @@ const AGE = {
 };
 function brief(o) {
   const words = Math.round(o.mins * { "3-4": 148, "5-6": 158, "7-8": 170, "9-10": 180 }[o.age] / 50) * 50, scenes = o.mins < 6 ? 4 : o.mins < 9 ? 5 : 7;
-  return { words, text: `${RULES}\n\nThis story:\n- Listener: ${AGE[o.age]}\n- Learning goal: ${THEMES[o.theme]?.[1] || THEMES.auto[1]}\n- Mood: ${(MOODS[o.mood] || MOODS.adventure)[1]}\n- Length: about ${words} spoken words in ${scenes} scenes, about ${Math.round(words / scenes)} words each. This matters: it has to last ${o.mins} minutes aloud. That takes at least ${Math.round(words / scenes / 17)} lines in every scene, the last ones too. Do not stop short.\n- Idea from the family: ${o.idea ? JSON.stringify(o.idea) : "none. Surprise them with something original, specific and a little odd." + (shelf.length ? " Make it unlike these they already have: " + shelf.slice(0, 8).map(s => s.title).join("; ") + "." : "")}\n\n${FORMAT}` };
+  return { words, text: `${RULES}\n\nThis story:\n- Listener: ${AGE[o.age]}\n- Learning goal: ${THEMES[o.theme]?.[1] || THEMES.auto[1]}\n- Mood: ${(MOODS[o.mood] || MOODS.adventure)[1]}\n- Length: about ${words} spoken words in ${scenes} scenes, about ${Math.round(words / scenes)} words each. This matters: it has to last ${o.mins} minutes aloud. That takes at least ${Math.round(words / scenes / 17)} lines in every scene, the last ones too. Do not stop short.\n- Idea from the family: ${o.idea ? JSON.stringify(o.idea) : "none. Surprise them with something original, specific and a little odd." + (shelf.length ? " Make it unlike these they already have: " + shelf.slice(0, 8).map(s => s.title).join("; ") + "." : "")}\n\n${FORMAT}${picked("fx") === "on" ? effects(scenes) : ""}` };
 }
 function parse(raw, base, done) {
   const st = { ...base, title: "", learn: "", cast: [], lines: [] }, rows = raw.split("\n"), last = done ? -1 : rows.length - 1; // the last row is still being written
@@ -381,10 +412,11 @@ function parse(raw, base, done) {
     r = r.replace(/^[\s>*#-]+/, "").replace(/\*\*/g, "").trim(); const m = r.match(/^([^:|]{1,40}):\s*(.*)$/), k = m?.[1].trim(), v = m?.[2].trim();
     const c = m && st.cast.find(c => c.name.toLowerCase() === k.toLowerCase()), who = c ? c.name : /^narrator$/i.test(k) ? "Narrator" : "";
     if (i === last) { if (who && v) st.lines.push({ who, text: v, open: true }); return; }
-    if (!m) { const l = st.lines.at(-1); if (r && l?.text && !/^```/.test(r)) st.lines.push({ who: l.who, text: r }); return; }
+    if (!m) { const l = st.lines.findLast(l => l.text); if (r && l && !/^```/.test(r)) st.lines.push({ who: l.who, text: r }); return; }
     const f = v.split("|").map(s => s.trim()); if (!v) return;
     if (k === "TITLE") st.title = v; else if (k === "LEARN") st.learn = v;
     else if (k === "CAST") { if (f[0] && st.cast.length < 6) st.cast.push({ name: f[0], kind: (f[1] || "").toLowerCase(), about: f[2] || "" }); }
+    else if (/^(SOUND|BACKGROUND)$/.test(k)) st.lines.push({ sound: f[0].replace(/[.!]+$/, ""), ...(k === "BACKGROUND" && { bed: true }) });
     else if (k === "SCENE") st.lines.push({ scene: f[0] });
     else st.lines.push({ who: who || "Narrator", text: who ? v : r });
   });
@@ -411,7 +443,7 @@ async function write(prompt, base, words) {
   catch (e) { fail = e; raw = e.text || raw; }
   if (!tapes.has(id)) return;
   t.writing = false; if (/TITLE:/.test(raw)) take(raw, true); delete t.story.voices;
-  if (t.story.lines.length < 6 || fail?.code === "refused") { drop(fail?.message || "The story didn't come through. Try again."); if (/^(no|bad)_key$/.test(fail?.code)) askKey(() => { clearIdea(); write(prompt, base, words); }); return; }
+  if (t.story.lines.filter(l => l.text).length < 6 || fail?.code === "refused") { drop(fail?.message || "The story didn't come through. Try again."); if (/^(no|bad)_key$/.test(fail?.code)) askKey(() => { clearIdea(); write(prompt, base, words); }); return; }
   if (fail || res.truncated) say("“" + t.story.title + "” was cut off before the end. You can still play what's there.");
   saveStory(t.story); drawShelf(); pump(); arrived();
 }
@@ -458,7 +490,7 @@ function draw() {
     if (engine.state === "loading") msg = loadingText(); else if (!t.chunks.length) msg = "Claude is writing the first lines"; else if (L > 0) { msg = `Starts by itself in ${about(L)} `; if (t.chunks[P.i]?.pcm && L > 5) act = "Start now"; } else msg = "Voicing the first lines";
   }
   if (st.dataset.m !== msg + act) { st.dataset.m = msg + act; st.textContent = msg; if (act) st.append(el("button", { className: "txt", textContent: act, onclick() { if (act === "Start now") { P.force = true; sound(); } else { engine.workers.forEach(w => w.terminate()); Object.assign(engine, { workers: [], state: "off", cloud: "off", local: false }); startEngine(); } } })); }
-  $("save").hidden = !full; $("more").disabled = t.writing;
+  $("save").hidden = !full; $("more").disabled = $("fxs").disabled = t.writing;
 }
 function stateOf(id) {
   const t = tapes.get(id), s = t?.story || shelf.find(s => s.id === id) || example;
@@ -486,13 +518,63 @@ function drawShelf() {
   $("shelf").replaceChildren(...making.map(row), ...shelf.filter(s => !making.some(m => m.id === s.id)).map(row), ...(example.title ? [row(example)] : [])); paint();
 }
 
+/* ---------- choosing the sounds of a story ---------- */
+let tryout; const hear = id => { tryout?.pause(); tryout = new Audio(`sounds/${id}.mp3`); tryout.play().catch(() => { }); };
+$("fxs").onclick = async () => {
+  const t = P.tape; if (!t || t.writing) return; hold(); paint(); await Sounds.load(); $("pick").showModal(); script(t); $("pick").scrollTop = 0; };
+$("pick").addEventListener("close", () => tryout?.pause()); $("pickdone").onclick = () => $("pick").close();
+function edit(t, change, focus) { change(t.story.lines); chunk(t); P.at = 0; if (t.story.id !== "example" && shelf.some(s => s.id === t.story.id)) saveStory(t.story); finished(t); paint(); script(t, focus); }
+const btn = (text, onclick, label) => { const b = el("button", { type: "button", textContent: text, onclick }); if (label) b.setAttribute("aria-label", label); return b; };
+function script(t, focus) { // the story line by line, with its sounds
+  $("picktitle").textContent = "Sounds in this story"; $("pickdone").textContent = "Done";
+  $("picklist").replaceChildren(...t.story.lines.map((l, i) => {
+    if (l.scene !== undefined) return el("li", { className: "scene" }, l.scene);
+    if (l.sound === undefined) return el("li", {}, el("p", {}, el("b", { textContent: l.who + " " }), l.text.length > 90 ? l.text.slice(0, 88).trim() + "…" : l.text), btn("Add sound", () => search(t, i), "Add a sound before this line"));
+    const s = Sounds.get(l.id), name = s?.name || l.sound;
+    return el("li", { className: "cue" }, el("p", {}, el("b", { textContent: name }), s ? l.bed ? " in the background of this scene" : "" : " isn't in the library"), ...(s ? [btn("Play", () => hear(s.id), "Play " + name)] : []), btn("Change", () => search(t, i, true), "Change " + name), btn("Remove", () => edit(t, ls => ls.splice(i, 1), i), "Remove " + name));
+  }));
+  if (focus !== undefined) $("picklist").children[Math.min(focus, t.story.lines.length - 1)]?.querySelector("button")?.focus();
+}
+function search(t, i, swap) {
+  const top = $("pick").scrollTop, back = () => { script(t, i); $("pick").scrollTop = top; }, old = swap && t.story.lines[i];
+  const box = el("input", { type: "search", placeholder: "owl, splash, creaky door", value: old?.sound || "" }), list = el("ul"), said = el("p", { className: "soft" }); box.setAttribute("aria-label", "Search the sounds"); said.setAttribute("role", "status");
+  const show = () => {
+    const q = box.value.trim(), seen = {}, all = Sounds.names(), found = q ? Sounds.find(q) : [...all.spots, ...all.beds].map(n => Sounds.find(n).find(s => s.name === n)).filter(Boolean);
+    said.textContent = !q ? "Everything in the library" : found.length ? "" : "Nothing like that in the library. Try another word.";
+    list.replaceChildren(...found.map(s => { const n = seen[s.name] = (seen[s.name] || 0) + 1, name = n > 1 ? `${s.name} ${n}` : s.name;
+      return el("li", { className: "cue" }, el("p", {}, el("b", { textContent: name }), s.bed ? " background" : ` ${s.secs < 1 ? "under a second" : Math.round(s.secs) + (s.secs < 1.5 ? " second" : " seconds")}`), btn("Play", () => hear(s.id), "Play " + name), btn("Use", () => { tryout?.pause(); edit(t, ls => ls.splice(i, swap ? 1 : 0, { sound: s.name, id: s.id, ...(s.bed && { bed: true }) }), i); $("pick").scrollTop = top; }, "Use " + name)); }));
+  };
+  box.oninput = show; $("picktitle").textContent = "Find a sound";
+  $("picklist").replaceChildren(el("li", { className: "find" }, box, btn("Back", back)), el("li", { className: "found" }, said, list)); $("pick").scrollTop = 0; show(); box.focus(); box.select();
+}
+
+/* ---------- saying the idea instead of typing it ---------- */
+const Listener = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (Listener) {
+  const b = $("mic"), text = $("idea"), HINT = "Say your idea"; let rec, stop, before = ""; b.hidden = false;
+  const show = on => { b.setAttribute("aria-pressed", on); $("miclabel").textContent = on ? "Listening. Tap to finish" : HINT; };
+  const WHY = { "not-allowed": "The microphone is blocked. Allow it for this site in the browser's settings.", "service-not-allowed": "This browser doesn't allow speech input here.", "audio-capture": "No microphone was found.", network: "Speech input needs an internet connection." };
+  b.onclick = () => {
+    if (rec) return rec.stop(); if (P.on) press(); say(""); soon(); // the story would talk over them, and both ends can wake up meanwhile
+    const r = rec = new Listener(); Object.assign(r, { lang: /^en/i.test(navigator.language) ? navigator.language : "en-US", interimResults: true, continuous: true });
+    before = text.value.trim(); let heard = "";
+    const rest = ms => { clearTimeout(stop); stop = setTimeout(() => r.stop(), ms); }; // ends by itself after a pause
+    r.onresult = e => { heard = [...e.results].map(x => x[0].transcript.trim()).join(" ").trim(); heard = heard.charAt(0).toUpperCase() + heard.slice(1); text.value = [before, heard].filter(Boolean).join(before && !/[.!?]$/.test(before) ? ". " : " ").slice(0, 1500); rest(2500); };
+    r.onerror = e => { if (WHY[e.error]) say(WHY[e.error]); else if (e.error === "no-speech") say("Nothing was heard. Tap the button and say your idea."); };
+    r.onend = () => { clearTimeout(stop); if (rec !== r) return; rec = null; show(false); local.set("draft", text.value); if (heard) $("write").focus(); };
+    try { r.start(); show(true); rest(9000); } catch { rec = null; show(false); say("Speech input didn't start. Try again."); }
+  };
+  $("form").addEventListener("submit", () => { const r = rec; if (r) { rec = null; clearTimeout(stop); r.onresult = null; r.abort(); show(false); } });
+  show(false);
+}
+
 /* ---------- save as MP3 ---------- */
 $("save").onclick = async () => {
   const b = $("save"), t = P.tape; b.disabled = true;
   try {
     if (!window.lamejs) await new Promise((r, j) => document.head.append(el("script", { src: "lib/lame.js", onload: r, onerror: j })));
     const enc = new lamejs.Mp3Encoder(1, RATE, 64), out = []; let n = 0;
-    for (const c of t.chunks) { for (const a of [c.pcm, quiet(c.gap)]) for (let i = 0; i < a.length; i += 1152) { const x = enc.encodeBuffer(a.subarray(i, i + 1152)); if (x.length) out.push(x); } b.textContent = `Preparing ${Math.round(++n / t.chunks.length * 100)}%`; await wait(0); }
+    for (const a of track(t)) { for (let i = 0; i < a.length; i += 1152) { const x = enc.encodeBuffer(a.subarray(i, i + 1152)); if (x.length) out.push(x); } b.textContent = `Preparing ${Math.round(++n / t.chunks.length * 100)}%`; await wait(0); }
     out.push(enc.flush());
     const href = URL.createObjectURL(new Blob(out, { type: "audio/mpeg" })); setTimeout(() => URL.revokeObjectURL(href), 60000);
     el("a", { href, download: (t.story.title.replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "Story") + ".mp3" }).click(); b.textContent = "Save as MP3";
@@ -518,5 +600,5 @@ if (navigator.serviceWorker) {
   // A newer version of the site has arrived. If it can't be shown now, it is used on the next visit.
   navigator.serviceWorker.onmessage = ({ data }) => { if (data === "updated" && performance.now() < 20000 && idle()) location.reload(); };
 }
-window.storyTheatre = { P, engine, tapes, play, startEngine }; // for the scripts in tools/
+window.storyTheatre = { P, engine, tapes, play, startEngine, track, mixed }; // for the scripts in tools/
 }

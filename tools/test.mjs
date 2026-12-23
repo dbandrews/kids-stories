@@ -90,9 +90,9 @@ try {
   const at = await run(`[audio.currentTime / audio.duration, audio.currentTime]`); ok("seek to the middle", Math.abs(at[0] - .5) < .02, at);
   await run(`tap("#back")`); await wait(300); const back = await run(`audio.currentTime`); ok("back 15 seconds", at[1] - back > 13.5 && at[1] - back < 15.5, back); await run(`tap("#play")`); ok("pause", await run(`audio.paused`)); await shot("ready");
   await run(`tap("#save")`); const mp3 = await (async () => { for (let i = 0; i < 600; i++) { const f = fs.readdirSync(out).find(f => f.endsWith(".mp3")); if (f) return path.join(out, f); await wait(100); } })();
-  const info = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,sample_rate,channels:format=duration", "-of", "json", mp3])), secs = await run(`T().P.tape.chunks.reduce((s, c) => s + c.pcm.length / 24000 + c.gap, 0)`);
+  const info = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,sample_rate,channels:format=duration", "-of", "json", mp3])), secs = await run(`T().P.tape.chunks.reduce((s, c) => s + c.pre + c.pcm.length / 24000 + c.gap, 0)`);
   ok("saved as MP3", info.streams[0].codec_name === "mp3" && Math.abs(info.format.duration - secs) < .3, { file: path.basename(mp3), seconds: +info.format.duration, expected: +secs.toFixed(2), kbytes: Math.round(fs.statSync(mp3).size / 1000) });
-  if (a.out) fs.writeFileSync(out + "/story.json", JSON.stringify(await run(`T().P.tape.chunks.map(c => ({ voice: c.voice, text: c.text, secs: c.pcm.length / 24000, gap: c.gap }))`), null, 1));
+  if (a.out) fs.writeFileSync(out + "/story.json", JSON.stringify(await run(`T().P.tape.chunks.map(c => ({ voice: c.voice, text: c.text, secs: c.pcm.length / 24000, pre: c.pre, gap: c.gap }))`), null, 1));
 
   /* ---------- next episode ---------- */
   await run(`(heard.length = 0, tap("#more"))`); await until(`T().P.tape.story.id !== "${story.id}" && !T().P.tape.writing`, 90); const asked = (await posts()).at(-1).body.messages[0].content;

@@ -4,10 +4,10 @@
 // The voice model is not handled here: the page keeps that in its own storage.
 // It also adds the two headers that allow a page to use several processor cores at once (WebAssembly threads), which a plain
 // static host can't send. That makes the voices about three times as fast on devices without a usable graphics path.
-const SHELL = ["./", "app.js", "engine.js", "voices.js", "writer.js", "example.json", "example/index.json", "example/example.mp3",
+const SHELL = ["./", "app.js", "engine.js", "voices.js", "writer.js", "sounds.js", "sounds/index.json", "example.json", "example/index.json", "example/example.mp3",
   "lib/ort.js", "lib/ort-glue.js", "lib/phonemizer.js", "lib/vocab.json", "lib/lame.js", "lib/anthropic.js",
   "fonts/andika-400.woff2", "fonts/andika-700.woff2", "fonts/grandstander.woff2"];
-const VOICES = "voices-1", base = new URL("./", self.location).href;
+const VOICES = "voices-1", SOUNDS = "sounds-1", base = new URL("./", self.location).href;
 const versions = async () => { const out = []; for (const k of (await caches.keys()).filter(k => k.startsWith("shell-")).sort()) if (await (await caches.open(k)).match("done")) out.push(k); return out; };
 let serving = { name: "", until: 0 }; // for a minute after a page is opened, all its files come from the version it started with
 
@@ -36,8 +36,9 @@ self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", e => {
   const { request: q } = e, url = q.url.split(/[?#]/)[0]; if (q.method !== "GET" || !url.startsWith(base)) return;
   const path = url.slice(base.length).replace(/^index\.html$/, "") || "./";
-  if (/^voices\/[a-z_]+\.bin$/.test(path)) return e.respondWith((async () => {
-    const c = await caches.open(VOICES), hit = await c.match(path); if (hit) return hit;
+  const kept = /^voices\/[a-z_]+\.bin$/.test(path) ? VOICES : /^sounds\/\d+\.mp3$/.test(path) ? SOUNDS : ""; // these never change
+  if (kept && !q.headers.has("range")) return e.respondWith((async () => {
+    const c = await caches.open(kept), hit = await c.match(path); if (hit) return hit;
     const r = await fetch(q); if (r.ok) e.waitUntil(c.put(path, r.clone())); return r;
   })());
   if (!SHELL.includes(path)) return;

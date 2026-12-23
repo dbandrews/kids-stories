@@ -1,0 +1,142 @@
+# The sound library: what each sound is called, other words for it, which FSD50K labels it may have, and words its title or tags must hold.
+# spot = one short sound, bed = a quiet background that loops. The last column is optional.
+spot|owl hooting|owl hoot night bird|Wild_animals,Bird,Bird_vocalization_and_bird_call_and_bird_song|owls?
+spot|wolf howling|wolf howl coyote|Wild_animals,Animal,Dog|wolf|wolves|howl|howling|coyote
+spot|dog barking|dog bark puppy woof|Bark|
+spot|puppy whining|dog puppy whimper whine|Dog|whin\w*|whimper\w*|puppy
+spot|cat meowing|cat kitten meow|Meow|
+bed|cat purring|cat purr kitten|Purr|
+spot|cow mooing|cow moo cattle|Livestock_and_farm_animals_and_working_animals|cows?|moo\w*|cattle
+spot|sheep bleating|sheep lamb goat baa bleat|Livestock_and_farm_animals_and_working_animals,Animal|sheep|lambs?|goats?|baa
+spot|pig snorting|pig oink snort piglet hog|Livestock_and_farm_animals_and_working_animals,Animal|pigs?|oink|snort|hog
+spot|horse neighing|horse neigh whinny pony|Livestock_and_farm_animals_and_working_animals,Animal|neigh\w*|whinn\w*
+spot|horse galloping|horse gallop trot hooves pony ride|Livestock_and_farm_animals_and_working_animals,Animal,Run,Walk_and_footsteps|gallop\w*|hoove?s?|trot\w*
+spot|chicken clucking|chicken hen cluck|Chicken_and_rooster|chickens?|hens?|cluck\w*
+spot|rooster crowing|rooster cockerel crow morning cock-a-doodle-doo|Chicken_and_rooster|rooster\w*|cock\w*
+spot|duck quacking|duck quack duckling|Fowl,Animal,Bird|ducks?|quack\w*
+spot|goose honking|goose geese honk|Fowl,Animal,Bird|goose|geese
+spot|crow cawing|crow raven caw|Crow|
+spot|seagull calling|seagull gull|Gull_and_seagull|
+spot|bird chirping|bird chirp tweet robin sparrow|Chirp_and_tweet|
+spot|frog croaking|frog toad croak ribbit|Frog|
+spot|mouse squeaking|mouse squeak rat tiny|Squeak,Animal,Wild_animals|mouse|mice|rats?|squeak\w*
+spot|bee buzzing|bee buzz fly wasp insect|Buzz,Insect|bees?|fly|bumble\w*|wasp|buzz\w*
+spot|elephant trumpeting|elephant trumpet|Wild_animals,Animal|elephant\w*|rhino\w*
+spot|monster growling|monster growl beast grumble|Growling|
+spot|big roar|lion tiger dinosaur dragon roar|Growling,Wild_animals,Animal|roar\w*|lion|tiger|dinosaur|dragon|velociraptor\w*
+spot|snake hissing|snake hiss|Hiss|
+spot|wings flapping|wings flap flutter bird|Wild_animals,Animal,Bird|wings?|flap\w*|flutter\w*
+spot|child giggling|giggle laugh child kids|Giggle|
+spot|chuckle|chuckle laugh|Chuckle_and_chortle|
+spot|crowd laughing|laugh audience laughter|Laughter|crowd|audience|group|people
+spot|crowd cheering|cheer hooray yay celebration|Cheering|
+spot|applause|clap clapping audience|Applause|
+spot|gasp|gasp surprise shock|Gasp|
+spot|sigh|sigh relief|Sigh|
+spot|yawning|yawn sleepy tired|Respiratory_sounds,Human_voice,Breathing,Sigh,Gasp|yawn\w*
+spot|snoring|snore sleep asleep|Respiratory_sounds,Breathing|snor\w*
+spot|sneeze|sneeze achoo|Sneeze|
+spot|cough|cough|Cough|
+spot|burp|burp belch|Burping_and_eructation|
+spot|sniffing|sniff smell nose|Respiratory_sounds,Breathing|sniff\w*
+spot|slurping a drink|slurp gulp drink sip|Human_voice,Liquid,Water,Domestic_sounds_and_home_sounds,Gurgling,Chewing_and_mastication|slurp\w*|gulp\w*|sip\w*|drink\w*
+spot|crunching food|crunch munch eat chew apple biscuit|Chewing_and_mastication|
+spot|finger snap|snap fingers click|Finger_snapping|
+spot|whistling|whistle person tune|Human_voice,Respiratory_sounds,Wind_instrument_and_woodwind_instrument|whistling
+spot|footsteps|footsteps walk steps|Walk_and_footsteps|
+spot|footsteps in snow|snow walk crunch steps|Walk_and_footsteps|snow\w*
+spot|footsteps in leaves|leaves walk forest gravel rustle steps|Walk_and_footsteps|leaves|leaf|forest|gravel|grass
+spot|running footsteps|run chase hurry|Run|
+spot|footsteps on stairs|stairs climb upstairs|Walk_and_footsteps|stairs?|staircase
+spot|knock on a door|knock knocking door|Knock|
+spot|door creaking open|door creak open squeaky hinge|Door|creak\w*|squeak\w*
+spot|door closing|door close shut|Door|clos\w*|shut\w*
+spot|door slam|door slam bang|Slam|
+spot|doorbell|doorbell ding dong|Doorbell|
+spot|drawer opening|drawer cupboard open box chest|Drawer_open_or_close|
+spot|keys jangling|keys jangle jingle|Keys_jangling|
+spot|zipper|zip zipper bag tent|Zipper_(clothing)|
+spot|paper rustling|paper crumple rustle map letter wrap|Crumpling_and_crinkling|
+spot|paper tearing|rip tear paper|Tearing|
+spot|pencil writing|pencil write draw scribble pen|Writing|
+spot|page turning|page book turn|Domestic_sounds_and_home_sounds,Crumpling_and_crinkling,Writing|pages?|book
+spot|scissors snipping|scissors snip cut|Scissors|
+spot|camera click|camera photo shutter|Camera|
+spot|telephone ringing|phone telephone ring|Telephone|ring\w*
+spot|alarm clock ringing|alarm clock wake|Alarm,Clock|clock
+bed|clock ticking|clock tick tock time|Tick-tock,Tick,Clock|
+spot|typing|typing keyboard computer|Typing|
+spot|dishes clinking|dishes plates cups clink|Dishes_and_pots_and_pans,Chink_and_clink|
+spot|glass clink|glass clink cheers toast|Chink_and_clink|glass\w*
+spot|pots and pans clattering|pots pans clatter crash kitchen|Dishes_and_pots_and_pans|pans?|pots?
+spot|spoon stirring|spoon stir cup tea|Cutlery_and_silverware,Chink_and_clink|spoon\w*|stir\w*
+bed|frying food|fry sizzle pancake cooking kitchen|Frying_(food)|
+bed|water boiling|boil kettle pot soup bubble cooking|Boiling|
+spot|kettle whistling|kettle steam whistle tea|Boiling,Domestic_sounds_and_home_sounds,Hiss|kettle
+spot|coins dropping|coin money treasure|Coin_(dropping)|
+spot|pouring water|pour water drink|Pour|
+spot|water splash|splash jump puddle|Splash_and_splatter|
+spot|water dripping|drip drop leak|Drip|
+spot|bubbles|bubble potion underwater gurgle|Gurgling|
+spot|pop|pop cork balloon bubble|Domestic_sounds_and_home_sounds,Explosion,Finger_snapping,Human_voice,Liquid,Tap|pop|popping|cork
+spot|shower or bath running|bath shower tap water wash|Bathtub_(filling_or_washing),Water_tap_and_faucet|
+spot|toilet flush|toilet flush|Toilet_flush|
+spot|thunder|thunder storm rumble lightning|Thunder|
+bed|gentle rain|rain drizzle shower|Rain|
+bed|thunderstorm|storm rain thunder|Thunderstorm|
+bed|wind blowing|wind breeze blow howling|Wind|
+bed|forest birds|forest birds woods morning garden|Bird_vocalization_and_bird_call_and_bird_song,Chirp_and_tweet|forest|woods?|morning|garden|ambien\w*
+bed|crickets at night|crickets night evening summer|Cricket|
+bed|frogs at a pond|frogs pond swamp night|Frog|
+bed|ocean waves|ocean sea waves beach shore|Waves_and_surf,Ocean|
+bed|stream flowing|stream river brook creek water|Stream|
+bed|crackling fire|fire campfire fireplace crackle|Fire,Crackle|fire\w*|camp\w*
+bed|busy crowd|crowd market people party chatter school|Chatter,Crowd|
+bed|city street|city street traffic cars town|Traffic_noise_and_roadway_noise|
+bed|train ride|train ride rails railway journey|Rail_transport,Train|inside|interior|ride|riding|journey|travel\w*
+spot|train passing|train passing|Train|pass\w*
+spot|train whistle|train whistle horn steam|Train,Rail_transport|whistle\w*|horn\w*|steam
+spot|car horn|car horn honk beep|Vehicle_horn_and_car_horn_and_honking|
+spot|car starting|car start engine|Engine_starting|car
+spot|car driving past|car drive pass zoom|Car_passing_by|
+spot|race car|race car zoom fast|Race_car_and_auto_racing|
+spot|motorcycle|motorcycle motorbike|Motorcycle|
+spot|truck|truck lorry tractor|Truck|
+spot|fire engine siren|siren fire engine police ambulance|Siren|
+spot|bicycle bell|bicycle bike bell ring|Bicycle_bell|
+spot|bicycle riding|bicycle bike pedal wheel|Bicycle|
+spot|aeroplane flying|aeroplane airplane plane jet fly|Fixed-wing_aircraft_and_airplane|
+spot|helicopter|helicopter|Aircraft|heli\w*
+spot|boat paddling|boat row paddle oars canoe|Boat_and_Water_vehicle,Water,Splash_and_splatter|paddl\w*|oars?|row\w*
+spot|skateboard|skateboard scooter roll|Skateboard|
+spot|fireworks|fireworks rocket bang launch|Fireworks|
+spot|distant boom|boom rumble cannon explosion|Boom|
+spot|thump|thump thud fall bump drop|Thump_and_thud|
+spot|crash|crash fall smash|Shatter,Crushing|
+spot|crack|crack snap twig branch ice egg|Crack|
+spot|whoosh|whoosh swoosh swish fly magic fast|Whoosh_and_swoosh_and_swish|
+spot|squeaky toy|squeak toy squeaky|Squeak|
+spot|rattle|rattle shake box|Rattle|
+spot|hammering|hammer nail build bang|Hammer|
+spot|sawing wood|saw wood build cut|Sawing|
+spot|drill|drill build tool machine|Drill|
+bed|machine humming|machine engine hum robot spaceship motor|Mechanical_fan,Mechanisms,Idling|
+spot|ratchet winding|ratchet wind crank gears clockwork|Ratchet_and_pawl|
+spot|computer beeps|beep computer robot button|Alarm,Mechanisms,Computer_keyboard,Domestic_sounds_and_home_sounds|beep\w*
+spot|church bells|church bell tower|Church_bell|
+spot|small bell|bell jingle ting shop|Bell|small|hand|little|tiny|jingle|jingling|shop|table
+spot|wind chimes|chimes wind magic sparkle|Wind_chime|
+spot|chime|chime ding magic idea|Chime|
+spot|glockenspiel|glockenspiel sparkle twinkle|Glockenspiel|
+spot|gong|gong|Gong|
+spot|harp|harp dream magic strum|Harp|gliss\w*|arpeggio|chord|strum\w*
+spot|drum roll|drum roll suspense|Snare_drum,Drum|roll|drumroll
+spot|cymbal crash|cymbal crash|Crash_cymbal|
+spot|fanfare|fanfare tada trumpet triumph victory|Brass_instrument,Trumpet,Music|fanfare|tada|ta-da|flourish
+spot|trumpet|trumpet horn|Trumpet|
+spot|accordion|accordion tune|Accordion|
+spot|harmonica|harmonica tune|Harmonica|
+spot|tambourine|tambourine shake|Tambourine|
+spot|xylophone|xylophone marimba|Marimba_and_xylophone|
+spot|rain on a window|rain window raindrops roof|Raindrop|
+spot|music box|music box wind lullaby|Music,Mechanisms,Musical_instrument|music\W?box
