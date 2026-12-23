@@ -98,7 +98,7 @@ const noGpu = () => Date.now() - local.get("noGpu", 0) < 7 * 864e5; // after a g
 // Fast voices: the same characters on a graphics card at Modal (server/voices.py), where they also act out each line's feeling. A browser is connected to it by opening the
 // link that server/deploy.sh prints, which leaves "address:code" in this browser. Without it, or when it can't be reached,
 // the voices run on this device.
-const cloudKey = () => local.get("cloud", ""), LANES = 10, NAP = 280000; // the card goes to sleep five minutes after the last request
+const cloudKey = () => local.get("cloud", ""), LANES = 10, NAP = 50000; // the card goes to sleep a minute after the last request
 let heardCloud = 0, lostCloud = 0;
 function readLink() {
   const m = location.hash.match(/^#voices=(off$|[a-z0-9.-]+:[0-9a-f]{32}$)/); if (!m) return;

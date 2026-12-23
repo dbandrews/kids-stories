@@ -194,7 +194,7 @@ LABEL = os.environ.get("VOICES_LABEL", "voices")  # part of the address, set by 
     gpu="L4", cpu=4, memory=12288, startup_timeout=180,
     secrets=[modal.Secret.from_name("kids-stories-voices")],
     routing_region="us-west", compute_region="us-west", max_containers=1,        # the most this can ever cost is one small GPU
-    scaledown_window=300,    # stays awake five minutes after the last request
+    scaledown_window=60,     # stays awake one minute after the last request; NAP in app.js must be a little shorter
     enable_memory_snapshot=True, experimental_options={"enable_gpu_snapshot": True},  # wakes with the model already loaded
 )
 class Voices:

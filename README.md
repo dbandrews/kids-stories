@@ -42,7 +42,7 @@ All 28 American and British Kokoro voices were measured, and the cast was picked
 
 The first deploy builds the voice engine, which takes about 20 minutes. Up to 16 lines are voiced at once, and Kokoro takes over any line that comes out garbled. It prints a private link. Open that once in each browser that should use the GPU, or press **Connect the fast voices** on the page and paste it. A private window forgets it when closed. It holds the address and the code, so keep it to yourself; both are also in `.env.voices`, which git ignores. Delete that file and deploy again to get new ones. To go back to the device's own voices, open the site with `#voices=off` at the end of the address.
 
-- Opening the site wakes the GPU, and it goes back to sleep five minutes after the last request. You pay Modal while it is awake.
+- Opening the site wakes the GPU, and it goes back to sleep one minute after the last request. You pay Modal while it is awake.
 - `routing_region` and `compute_region` are set to the US west coast. Change them to somewhere near you: distance matters more than the size of the GPU.
 - If the GPU can't be reached, the page uses the device's own voices.
 
