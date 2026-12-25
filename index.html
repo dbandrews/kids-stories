@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Story theatre</title>
-<meta name="description" content="Audio stories for children to play in the car. Type an idea and Claude writes a story, read aloud in your browser with a different voice for each character.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://api.anthropic.com https://*.modal.direct; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="description" content="Audio stories for children to play in the car. Type an idea and Claude writes a story, acted out with a different voice for each character.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://api.anthropic.com https://*.modal.direct; object-src 'none'; base-uri 'none'; form-action 'self'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='12' fill='%23c22f1b'/%3E%3Cpath d='M9 6.5v11l9-5.5Z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="preload" href="fonts/andika-400.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="fonts/grandstander.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -35,6 +35,7 @@ fieldset{border:0;padding:0;margin:18px 0 0}legend{padding:0;font:600 18px Grand
 .pick label{position:relative}.pick input{position:absolute;opacity:0;inset:0;width:100%;height:100%;cursor:pointer}
 .pick span{display:flex;align-items:center;min-height:44px;padding:6px 15px;border:2px solid var(--line);border-radius:12px}
 .pick :checked+span{background:var(--sun);border-color:var(--sun);color:#1d2b33;font-weight:700}.pick :focus-visible+span{outline:3px solid #1787c9;outline-offset:2px}
+.choose{width:100%;min-height:52px;display:flex;justify-content:space-between;align-items:center;gap:14px;background:var(--fill);border-radius:14px;padding:8px 16px;line-height:1.35;text-align:left}.choose span{flex:1}label.choose span{white-space:nowrap}.choose b{flex:none;color:var(--redtext);text-decoration:underline;text-underline-offset:3px;font-weight:400}.choose select{flex:0 1 auto;font:inherit;color:inherit;min-height:44px;max-width:70%;background:var(--bg);border:2px solid var(--line);border-radius:12px;padding:6px 10px}
 .note{background:var(--fill);border-radius:14px;padding:12px 16px;font-size:15px}
 #mic{display:flex;align-items:center;gap:10px;margin-top:8px;padding:8px 18px 8px 12px}#mic svg{width:24px;fill:var(--redtext)}
 #mic[aria-pressed=true]{background:var(--red);color:#fff}#mic[aria-pressed=true] svg{fill:#fff}
@@ -56,14 +57,15 @@ fieldset{border:0;padding:0;margin:18px 0 0}legend{padding:0;font:600 18px Grand
    <fieldset><legend>Mood</legend><div class="row pick" id="mood"></div></fieldset>
    <fieldset><legend>Sound effects</legend><div class="row pick" id="fx"></div></fieldset>
   </details>
+  <button type="button" class="choose" id="vox"><span id="voxsum"></span><b>Voices</b></button>
+  <div><label class="choose" for="writer"><span>Written by</span><select id="writer" aria-describedby="writernote"></select></label><p class="soft" id="writernote" style="margin:6px 0 0 16px"></p></div>
   <button class="go" id="write">Make a story</button>
   <p class="soft" id="key" hidden>Claude writes the stories with your own Anthropic API key. You are asked for it the first time.</p>
   <p class="soft" id="size"></p>
-  <div class="note" id="fastnote"><p id="slow" hidden></p><button type="button" class="link" id="fast" hidden></button></div>
+  <div class="note" id="fastnote"><p id="slow" hidden> <a id="how" href="https://github.com/dbandrews/kids-stories#the-voice-server">How to set one up</a></p><button type="button" class="link" id="fast" hidden></button></div>
   <p class="note" id="err" role="alert" hidden></p>
  </form>
  <h2 style="margin-top:34px">Your stories</h2><ul id="shelf"></ul>
- <p style="margin-top:22px"><a href="voices.html">Hear the voices</a></p>
 </main>
 
 <style>
@@ -74,23 +76,24 @@ fieldset{border:0;padding:0;margin:18px 0 0}legend{padding:0;font:600 18px Grand
 #seek{width:100%;height:30px;margin:4px 0 0;appearance:none;-webkit-appearance:none;background:none;display:block}
 #seek::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:var(--track)}#seek::-moz-range-track{height:8px;border-radius:4px;background:var(--track)}
 #seek::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-8px;border-radius:50%;background:#fff;border:0}#seek::-moz-range-thumb{width:24px;height:24px;border-radius:50%;background:#fff;border:0}
-.ends{display:flex;justify-content:space-between;align-items:center;font-size:15px}#bar .txt{background:none;color:#fff;text-decoration:underline;text-underline-offset:3px;padding:4px 0;font-size:15px}#bar :focus-visible{outline-color:#ffd23f}
+.ends{display:flex;flex-wrap:wrap;column-gap:14px;justify-content:space-between;align-items:center;font-size:15px}#bar .txt{background:none;color:#fff;text-decoration:underline;text-underline-offset:3px;padding:4px 0;font-size:15px}#bar :focus-visible{outline-color:#ffd23f}
 </style>
 <div id="bar" hidden><div class="wrap">
  <h2 id="title"></h2><div id="status" role="status"></div>
  <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Place in the story">
  <div class="ends"><span id="time"></span><span id="len"></span></div>
  <div id="ctl"><button id="back" aria-label="Back 15 seconds">−15</button><button id="play" aria-label="Play"></button><button id="fwd" aria-label="Forward 15 seconds">+15</button></div>
- <div class="ends"><button class="txt" id="more">Make the next episode</button><button class="txt" id="fxs">Sounds</button><button class="txt" id="save" hidden>Save as MP3</button></div>
+ <div class="ends"><button class="txt" id="more">Next episode</button><button class="txt" id="cast">Voices</button><button class="txt" id="fxs">Sounds</button><button class="txt" id="save" hidden>Save as MP3</button></div>
 </div></div>
 <style>
 #pick{width:min(640px,calc(100vw - 24px));max-width:none;height:calc(100dvh - 24px);max-height:none;overflow:auto;margin:auto;border:0;border-radius:20px;padding:0 20px 20px;background:var(--bg);color:var(--ink);box-shadow:0 12px 50px #0006}#pick::backdrop{background:#0b161dA6}
 #pick header{position:sticky;top:0;z-index:1;background:var(--bg);display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 0 10px}
 #pick ul{list-style:none;margin:0;padding:0}#pick li{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:16px}#pick li p{flex:1 1 200px;overflow-wrap:anywhere}#pick li button{font-size:15px;padding:6px 12px}
 #pick .scene{font:600 19px/1.25 Grandstander,sans-serif;padding-top:20px;border:0}#picklist>.cue{background:var(--fill);border:0;border-radius:12px;padding:8px 12px;margin:4px 0}#picklist>.cue button{background:var(--bg)}
+#pick .voice{display:grid;gap:8px;padding:14px 0}#pick .voice .row{margin:0}#pick .voice p{flex:none}#pick .lines{display:block;border:0;padding:4px 0 12px}#pick [aria-pressed=true]{background:var(--sun);color:#1d2b33;font-weight:700}#pick .may{display:flex;align-items:center;gap:8px;min-height:44px;font-size:15px;cursor:pointer}#pick .may input{width:22px;height:22px;accent-color:var(--red)}
 #pick .find{border:0;flex-wrap:nowrap}#pick .find input{flex:1;min-height:50px;border:2px solid var(--line);border-radius:14px;background:var(--bg);padding:8px 14px}#pick .found{display:block;border:0}
 </style>
-<dialog id="linkbox" aria-labelledby="linktitle"><form id="linkform" style="margin:0"><h2 id="linktitle">Connect the fast voices</h2>
+<dialog id="linkbox" aria-labelledby="linktitle"><form id="linkform" style="margin:0"><h2 id="linktitle">Connect the voices</h2>
  <p>Paste the private link that was made when the voices were set up on Modal. This browser remembers it. A private tab forgets it when you close it.</p>
  <input type="password" id="link" aria-label="Private link" autocomplete="off" spellcheck="false"><p class="soft" id="linksaid" role="status"></p>
  <div class="row"><button class="go">Connect</button><button type="button" id="linkno">Cancel</button></div></form></dialog>

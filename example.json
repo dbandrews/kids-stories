@@ -6,27 +6,33 @@
  "mood": "cosy",
  "minutes": 5,
  "at": 0,
+ "narrator": {
+  "voice": "clara"
+ },
  "cast": [
   {
    "name": "Pip",
    "kind": "tiny",
    "look": "mouse",
    "color": "blue",
-   "about": "A small mouse with very big questions"
+   "about": "A small mouse with very big questions",
+   "voice": "dot"
   },
   {
    "name": "Bruno",
    "kind": "big",
    "look": "bear",
    "color": "brown",
-   "about": "A gentle bear who is usually thinking about snacks"
+   "about": "A gentle bear who is usually thinking about snacks",
+   "voice": "mossy"
   },
   {
    "name": "Granny Olive",
    "kind": "grandma",
    "look": "owl",
    "color": "orange",
-   "about": "An owl who answers questions with more questions"
+   "about": "An owl who answers questions with more questions",
+   "voice": "bea"
   }
  ],
  "lines": [

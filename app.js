@@ -2,7 +2,6 @@
 const $ = id => document.getElementById(id), RATE = 24000, wait = ms => new Promise(r => setTimeout(r, ms));
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const local = { get(k, d) { try { return JSON.parse(localStorage.getItem("st." + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem("st." + k, JSON.stringify(v)); } catch { } } };
-const phone = /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
 const plain = x => JSON.parse(JSON.stringify(x));
 
 /* ---------- choices ---------- */
@@ -33,9 +32,14 @@ $("form").addEventListener("change", () => { for (const k of ["age", "theme", "m
 summary();
 $("starters").append(...[...STARTERS].sort(() => Math.random() - .5).map(t => el("button", { type: "button", textContent: t, onclick() { $("idea").value = t; local.set("draft", t); soon(); } })));
 $("idea").value = local.get("draft", ""); $("idea").oninput = () => { local.set("draft", $("idea").value); soon(); };
+const narrator = () => VOICES[prefs.narrator] ? prefs.narrator : "clara";
+$("writer").append(...StoryWriter.models.map(m => el("option", { value: m.id, textContent: m.label }))); $("writer").value = StoryWriter.model();
+const writerNote = () => $("writernote").textContent = StoryWriter.models.find(m => m.id === $("writer").value).about; writerNote();
+$("writer").onchange = () => { StoryWriter.setModel($("writer").value); writerNote(); };
+function voicesNote() { const n = ORDER.filter(v => !(prefs.off || []).includes(v)).length; $("voxsum").textContent = `Read by ${VOICES[narrator()].name}, with ${n === ORDER.length ? "all " + n : n + " of " + ORDER.length} voices for the characters`; } voicesNote();
 const soon = () => { StoryWriter.warm(); startEngine(); }; // a story is on its way: have both ends ready
 
-/* ---------- device storage: voice model and finished audio ---------- */
+/* ---------- device storage: finished audio ---------- */
 const idb = new Promise(res => {
   try {
     const r = indexedDB.open("story-theatre", 1);
@@ -53,169 +57,77 @@ async function trimAudio() { // keep roughly the last ten stories
   d.transaction("audio", "readwrite").objectStore("audio").index("t").openCursor().onsuccess = e => { const c = e.target.result; if (c && extra-- > 0) { c.delete(); c.continue(); } };
 }
 trimAudio();
+if (local.get("have")) { disk("files", "readwrite", s => s.clear()); local.set("have", null); } // until December 2026 a voice model was kept here, some 105 MB
 
 
 /* ---------- voice engine ---------- */
-const PACK = "mix-1", PARTS = [21000000, 21000000, 21000000, 19950029], WASM = 21872216, MODEL = PARTS.reduce((a, b) => a + b), TOTAL = MODEL + WASM;
-const FILES = [["lib/ort.wasm", WASM], ...PARTS.map((n, i) => [`model/kokoro.${i}.bin`, n])];
-const engine = { state: "off", mode: "", got: 0, workers: [], perSec: 0, error: "", settled: true, cloud: "off", local: false };
+// The voices run on a graphics card at Modal (server/voices.py). A browser is connected to it by the link that server/deploy.sh
+// prints, which leaves "address:code" in this browser. Without it, only finished stories and the example can be played.
+const engine = { state: "off", workers: [], perSec: 0, error: "", cloud: "off" };
 const pcms = new Map(); // key -> Int16Array
 const making = new Set(); // keys being voiced right now
-const again = async (fn, times = 3) => { for (let i = 1; ; i++) try { return await fn(); } catch (e) { if (i >= times) throw e; await wait(i * 700); } };
-
-async function pull(path, size) { // straight to our own storage, so the browser doesn't keep a second copy
-  const into = new Uint8Array(size); let n = 0;
-  try {
-    const r = await fetch(path, { cache: "no-store" }); if (!r.ok) throw new Error("The voices did not download (" + r.status + ").");
-    const rd = r.body.getReader();
-    for (;;) { const { done, value } = await rd.read(); if (done) break; if (n + value.length > size) throw new Error("A voice file was the wrong size."); into.set(value, n); n += value.length; engine.got += value.length; paint(); }
-    if (n !== size) throw new Error("The voice download was cut short.");
-  } catch (e) { engine.got -= n; throw e instanceof TypeError ? new Error("The voice download was interrupted. Check the internet connection.") : e; }
-  return into.buffer;
-}
-async function getPack() { // each piece is kept as it arrives, so an interrupted download carries on where it stopped
-  engine.got = 0; let kept = 0;
-  const got = await Promise.allSettled(FILES.map(async ([path, size]) => {
-    const k = PACK + ":" + path, old = await disk("files", "readonly", s => s.get(k)); if (old?.byteLength === size) { engine.got += size; kept++; return old; }
-    const b = await again(() => pull(path, size)); if (await disk("files", "readwrite", s => s.put(b, k))) kept++; return b;
-  }));
-  const bad = got.find(g => g.reason); if (bad) throw bad.reason;
-  if (kept === FILES.length && local.get("have") !== PACK) local.set("have", PACK);
-  const [wasm, ...parts] = got.map(g => g.value), model = new Uint8Array(MODEL); let at = 0; for (const b of parts) { model.set(new Uint8Array(b), at); at += b.byteLength; }
-  return { model: model.buffer, wasm };
-}
-const voiceFiles = new Map(); // name -> promise of the voice's numbers. Fetched here, because a busy worker can't fetch.
-function voiceFile(name) {
-  if (!voiceFiles.has(name)) voiceFiles.set(name, again(async () => { const r = await fetch(`voices/${name}.bin`); if (!r.ok) throw new Error("A voice did not load."); return r.arrayBuffer(); }).catch(e => { voiceFiles.delete(name); throw e; }));
-  return voiceFiles.get(name);
-}
-async function keepVoices() { // for making stories without a connection later on; sw.js answers from the same cache
-  try { const c = await caches.open("voices-1"); for (const v of new Set(["af_heart", ...Object.values(KINDS).flatMap(k => k.v.map(v => v[0]))])) if (!await c.match(`voices/${v}.bin`)) await c.add(`voices/${v}.bin`); } catch { }
-}
-const cores = navigator.hardwareConcurrency || 2, THREADS = window.crossOriginIsolated ? Math.max(Math.min(4, cores), phone ? 0 : Math.min(8, cores >> 1)) : 1;
-const noGpu = () => Date.now() - local.get("noGpu", 0) < 7 * 864e5; // after a graphics crash, try again in a week
-
-// Fast voices: the same characters on a graphics card at Modal (server/voices.py), where they also act out each line's feeling. A browser is connected to it by opening the
-// link that server/deploy.sh prints, which leaves "address:code" in this browser. Without it, or when it can't be reached,
-// the voices run on this device.
 const cloudKey = () => local.get("cloud", ""), LANES = 10, NAP = 50000; // the card goes to sleep a minute after the last request
-let heardCloud = 0, lostCloud = 0;
+let heardCloud = 0;
 function readLink() {
   const m = location.hash.match(/^#voices=(off$|[a-z0-9.-]+:[0-9a-f]{32}$)/); if (!m) return;
   local.set("cloud", m[1] === "off" ? "" : m[1]); history.replaceState(null, "", location.pathname + location.search);
-  if (m[1] === "off") dropCloud(); else startEngine();
+  dropCloud(); startEngine();
 }
 addEventListener("hashchange", readLink);
 async function ask(body, ms) {
   const [host, code] = cloudKey().split(":"), r = await fetch(`https://${host}.modal.direct/`, { method: "POST", body: JSON.stringify({ code, ...body }), signal: AbortSignal.timeout(ms) });
-  if (!r.ok) throw Object.assign(new Error("fast voices: " + r.status), { status: r.status }); const b = await r.arrayBuffer(); heardCloud = Date.now(); return b;
+  if (!r.ok) throw Object.assign(new Error("voices: " + r.status), { status: r.status }); const b = await r.arrayBuffer(); heardCloud = Date.now(); return b;
 }
 function connect(text) { // takes the whole private link, or just the end of it
   const m = String(text).trim().match(/(?:^|#voices=)([a-z0-9.-]+:[0-9a-f]{32})$/); if (!m) return false;
-  local.set("cloud", m[1]); lostCloud = 0; refused = false; if (engine.cloud !== "off") dropCloud(); startEngine(); return true;
+  local.set("cloud", m[1]); refused = false; dropCloud(); startEngine(); return true;
 }
 let refused = false;
-$("fast").onclick = () => { $("linksaid").textContent = refused ? "The last link was refused. Paste a newer one." : ""; $("link").value = ""; $("linkbox").showModal(); };
-$("linkno").onclick = () => $("linkbox").close();
-$("linkform").onsubmit = e => { e.preventDefault(); if (connect($("link").value)) $("linkbox").close(); else { $("linksaid").textContent = "That isn't a fast voices link. It ends with #voices= and a long code."; $("link").focus(); } };
-async function wakeCloud() {
-  if (engine.cloud !== "off") return; engine.cloud = "waking"; if (!engine.workers.length) engine.state = "loading"; paint();
-  // Asleep, it refuses requests while it starts, which takes some seconds: keep asking. This device can begin meanwhile, but
-  // only downloads its own voices when the wait gets long.
-  const slow = setTimeout(startLocal, local.get("have") === PACK ? 12000 : 25000), since = Date.now();
-  try { for (;;) try { await ask({ wake: true }, 20000); break; } catch (e) { if (e.status === 401 || !navigator.onLine || engine.cloud !== "waking" || Date.now() - since > 60000) throw e; await wait(400); } } catch (e) { clearTimeout(slow); console.warn(e.message); lostCloud = Date.now(); if (e.status === 401) refused = true; if (engine.cloud === "waking") { engine.cloud = "off"; startLocal(); } return; }
-  clearTimeout(slow); if (engine.cloud !== "waking") return;
-  engine.cloud = "on"; engine.state = "ready"; engine.mode = "cloud"; retire(engine.workers);
-  for (let i = 0; i < LANES; i++) engine.workers.push(lane());
-  engine.perSec = LANES * 7; pump(); arrived();
+let linked = null; // what to carry on with once there is a link
+function askLink(then, why = "") { linked = then; $("linksaid").textContent = why || (refused ? "The last link was refused. Paste a newer one." : ""); $("link").value = ""; if (!$("linkbox").open) $("linkbox").showModal(); }
+$("fast").onclick = () => refused || !cloudKey() ? askLink() : startEngine();
+$("linkbox").addEventListener("close", () => setTimeout(() => linked = null)); $("linkno").onclick = () => $("linkbox").close();
+$("linkform").onsubmit = e => { e.preventDefault(); const then = linked; if (connect($("link").value)) { $("linkbox").close(); then?.(); } else { $("linksaid").textContent = "That isn't a voices link. It ends with #voices= and a long code."; $("link").focus(); } };
+async function wakeCloud() { // asleep, it refuses requests while it starts, which takes some seconds: keep asking
+  if (engine.cloud !== "off") return; engine.cloud = "waking"; engine.state = "loading"; engine.error = ""; paint(); const since = Date.now(), mine = engine.try = {};
+  for (;;) try { await ask({ wake: true }, 20000); break; } catch (e) {
+    if (engine.try !== mine) return; refused = e.status === 401;
+    if (refused || !navigator.onLine || Date.now() - since > 90000) { console.warn(e.message); engine.cloud = "off"; engine.state = "failed"; engine.error = refused ? "The voice server refused this link." : navigator.onLine ? "The voice server didn't answer." : "The voices need an internet connection."; return paint(); }
+    await wait(400);
+  }
+  if (engine.try !== mine) return; engine.cloud = "on"; engine.state = "ready"; engine.workers = Array.from({ length: LANES }, lane); engine.perSec = LANES * 7; pump(); arrived();
 }
 const lane = () => ({ // looks like a worker to the rest of the page
-  mode: "cloud", speed: 7, used: true, voices: { has: () => true, add() { } }, terminate() { },
-  async postMessage({ text, voice, pitch, speed, feel }) {
-    const t = performance.now(), one = () => ask({ text, voice, pitch, speed, feel }, 30000);
-    try { const pcm = new Int16Array(await one().catch(one)); heard(this, { type: "audio", pcm, ms: performance.now() - t }); }
+  speed: 7,
+  async voice({ text, voice, speed, feel }) {
+    const t = performance.now(), one = () => ask({ text, voice, speed, feel }, 30000);
+    try { const pcm = new Int16Array(await one().catch(one)); heard(this, pcm, performance.now() - t); }
     catch (e) {
-      console.warn(e.message); if (e.status && e.status !== 401) return heard(this, {}); // it can't voice this piece
-      making.delete(this.job?.key); this.job = null; if (engine.cloud === "on") { dropCloud(); wakeCloud(); } pump(); // lost the connection: the piece goes back in the queue
+      console.warn(e.message); if (e.status && e.status !== 401) return heard(this); // it can't voice this piece
+      if (engine.workers.includes(this)) { dropCloud(); wakeCloud(); } // lost the connection: the piece goes back in the queue
     }
   },
 });
-function dropCloud() { engine.cloud = "off"; // a moment later it may be tried again
-  engine.workers = engine.workers.filter(w => w.mode !== "cloud"); if (!engine.workers.length) engine.state = "off"; paint(); }
-function retire(workers) { for (const w of [...workers]) { w.retired = true; if (!w.job) letGo(w); } }
-function letGo(w) { w.terminate(); engine.workers = engine.workers.filter(x => x !== w); if (engine.settled && !engine.workers.some(x => x.mode !== "cloud")) engine.local = false; }
+function dropCloud() { engine.try = null; engine.cloud = engine.state = "off"; for (const w of engine.workers) if (w.job) making.delete(w.job.key); engine.workers = []; paint(); }
 function startEngine() {
   if (engine.cloud === "on" && Date.now() - heardCloud > NAP && !engine.workers.some(w => w.job)) dropCloud();
-  if (cloudKey() && Date.now() - lostCloud > 30000) wakeCloud(); else if (engine.cloud === "off") startLocal();
+  if (cloudKey()) wakeCloud();
 }
-async function startLocal() {
-  if (engine.local) return; engine.local = true;
-  Object.assign(engine, { state: engine.workers.length ? "ready" : "loading", got: 0, error: "", settled: false }); paint();
-  try {
-    const style = voiceFile("af_heart"), vocab = again(() => fetch("lib/vocab.json").then(r => r.json())); style.catch(() => { }); vocab.catch(() => { });
-    let pack = await getPack(); engine.got = TOTAL; paint();
-    const up = async gpu => boot(pack, await vocab, gpu, await style);
-    // If the graphics path once crashed or hung on this device, use the processor for a while.
-    let gpu = !noGpu() && !!navigator.gpu;
-    if (gpu) local.set("trying", 1);
-    let first;
-    try { first = await up(gpu); }
-    catch (e) { if (!gpu) throw e; local.set("noGpu", Date.now()); pack = await getPack(); first = await up(false); }
-    local.set("trying", 0); if (engine.cloud === "on") { first.terminate(); engine.local = false; engine.settled = true; return; }
-    if (first.mode === "cpu" && !cloudKey() && reopen()) return; engine.workers = [first]; engine.mode = first.mode; engine.state = "ready"; pump(); paint();
-    // Without the graphics path, share the work between processor cores: one or two engines with several threads each when the
-    // page may use threads (see sw.js), otherwise several engines with one each.
-    const more = first.mode === "gpu" || phone ? 0 : THREADS > 1 ? +(cores >= 12) : Math.max(0, Math.min(4, cores >> 1) - 1);
-    for (let i = 0; i < more && engine.cloud !== "on"; i++) { pack = await getPack(); const w = await up(false); if (engine.cloud === "on") w.terminate(); else engine.workers.push(w); pump(); }
-    keepVoices();
-  } catch (e) { local.set("trying", 0); engine.local = false; if (!engine.workers.length && engine.cloud !== "waking") { engine.state = "failed"; engine.error = e.message; } }
-  engine.settled = true; if (!engine.workers.some(w => w.mode !== "cloud")) engine.local = false; paint();
-}
-addEventListener("pagehide", () => local.set("trying", 0)); // leaving while the voices wake up is not a crash
 const idle = () => !P.tape && $("mic").getAttribute("aria-pressed") !== "true" && !$("mic").disabled && $("err").hidden && !document.querySelector("dialog[open]") && document.activeElement !== $("idea");
-function reopen() { // sw.js makes threads possible from the second time the page is opened, so on the very first visit open it again
-  if (window.crossOriginIsolated || !navigator.serviceWorker?.controller || !idle()) return false;
-  try { if (sessionStorage.getItem("st.again")) return false; sessionStorage.setItem("st.again", 1); } catch { return false; }
-  location.reload(); addEventListener("pageshow", e => { if (e.persisted) location.reload(); }); // Chrome can bring this copy of the page back
-  return true;
-}
-function boot(pack, vocab, gpu, style) {
-  return new Promise((res, rej) => {
-    const w = new Worker("engine.js", { type: "module" });
-    const fail = m => { clearTimeout(slow); w.terminate(); rej(new Error(m)); };
-    const slow = setTimeout(() => fail("The voices took too long to start."), gpu ? 60000 : 180000);
-    w.onerror = e => fail(e.message || "The voices could not start on this device.");
-    w.onmessage = ({ data }) => {
-      if (data.type !== "ready") return fail(data.message);
-      clearTimeout(slow); w.mode = data.mode; w.voices = new Set(["af_heart"]);
-      w.onmessage = ({ data }) => heard(w, data);
-      w.onerror = () => { engine.workers = engine.workers.filter(x => x !== w); if (w.job) making.delete(w.job.key); if (!engine.workers.length) { engine.local = false; engine.state = "failed"; engine.error = "The voices stopped."; if (w.mode === "gpu") local.set("noGpu", Date.now()); } pump(); paint(); };
-      res(w);
-    };
-    w.postMessage({ type: "init", vocab, model: pack.model, wasm: pack.wasm, gpu, threads: THREADS, voice: "af_heart", style }, [pack.model, pack.wasm]);
-  });
-}
-function heard(w, d) {
-  const job = w.job; w.job = null; making.delete(job.key); if (w.retired) letGo(w);
-  if (d.type === "audio") {
-    const r = d.pcm.length / RATE / (d.ms / 1000); w.speed = w.used ? w.speed * .7 + r * .3 : r; w.used = !job.warm;
-    engine.perSec = engine.workers.reduce((s, x) => s + (x.speed || r), 0);
-    if (!job.warm) { fill(job.key, d.pcm); disk("audio", "readwrite", s => s.put({ k: job.key, t: Date.now(), pcm: d.pcm })); }
-  } else if (!job.warm && (job.tries = (job.tries || 0) + 1) > 2) fill(job.key, new Int16Array(RATE / 4));
+function heard(w, pcm, ms) {
+  const job = w.job; w.job = null; if (!job || !engine.workers.includes(w)) return; making.delete(job.key);
+  if (pcm) {
+    w.speed = w.speed * .7 + pcm.length / RATE / (ms / 1000) * .3; engine.perSec = engine.workers.reduce((s, x) => s + x.speed, 0);
+    fill(job.key, pcm); disk("audio", "readwrite", s => s.put({ k: job.key, t: Date.now(), pcm }));
+  } else if ((job.tries = (job.tries || 0) + 1) > 2) fill(job.key, new Int16Array(RATE / 4));
   pump(); for (const t of tapes.values()) finished(t); arrived();
 }
 function fill(key, pcm) { pcms.set(key, pcm); for (const t of tapes.values()) for (const c of t.chunks) if (c.key === key) c.pcm ||= pcm; } // a refrain is voiced once
 function pump() {
   for (const w of engine.workers) {
-    if (w.job || w.retired) continue; const job = nextJob() || warmUp(w); if (!job) continue;
-    making.add(job.key); w.job = job; w.since = performance.now(); give(w, job);
+    if (w.job) continue; const job = nextJob(); if (!job) break;
+    making.add(job.key); w.job = job; w.since = performance.now(); w.voice(job);
   }
-}
-// The graphics path builds programs for each length of text it meets, and the first ones take longest. The processor only needs its speed measured.
-function warmUp(w) { const text = (w.mode === "gpu" ? ["The dragon froze outside the school gate.", "Nobody at all said a word."] : ["Once upon a time."])[w.warm ||= 0]; if (text && !w.used) { w.warm++; return { key: "warm", warm: true, text, voice: "af_heart", pitch: 1, speed: .85 }; } }
-async function give(w, job) {
-  let style; try { if (!w.voices.has(job.voice)) style = await voiceFile(job.voice); } catch { return heard(w, {}); }
-  w.voices.add(job.voice); w.postMessage({ type: "speak", id: job.key, text: job.text, voice: job.voice, style, pitch: job.pitch, speed: w.mode === "cloud" ? job.speed : job.speed * (FEELINGS[job.feel] || 1), feel: job.feel });
 }
 function nextJob() { // what is playing comes first, then the other stories in the order they were asked for
   const open = c => !c.pcm && !making.has(c.key);
@@ -254,7 +166,7 @@ function chunk(t) {
     const v = voiceOf(st, ln.who), speed = +(base * (KINDS[v.kind]?.pace || 1)).toFixed(3);
     const pieces = split(ln.text, n, ln.open); n += pieces.length;
     const first = pieces.length ? spots : []; if (pieces.length) spots = [];
-    return pieces.map((text, k) => { const key = [v.voice, v.pitch, speed, text, ...(ln.feel ? [ln.feel] : [])].join("|"), c = old.get(key) || { key, text, voice: v.voice, pitch: v.pitch, speed, feel: ln.feel }; old.delete(key); c.li = li; c.pcm ||= pcms.get(key);
+    return pieces.map((text, k) => { const key = [v.voice, v.pitch ?? "", speed, text, ...(ln.feel ? [ln.feel] : [])].join("|"), c = old.get(key) || { key, text, voice: modernVoice(v), speed, feel: ln.feel }; old.delete(key); c.li = li; c.pcm ||= pcms.get(key);
       c.pre = 0; c.bed = bed; c.spots = k ? [] : first.map(s => { const at = c.pre; c.pre += Sounds.lead(s); return { id: s.id, at }; }); return c; });
   });
   t.chunks.forEach((c, i) => { const n = t.chunks[i + 1]; c.gap = !n ? .8 : n.li === c.li ? .28 : n.li === c.li + 1 && st.lines[n.li].who === st.lines[c.li].who ? .4 : st.lines.slice(c.li, n.li).some(l => l.scene !== undefined) ? 1.6 : .55; });
@@ -279,11 +191,13 @@ function finished(t) { if (whole(t) && t.story.id !== "example" && t.story.secs 
 async function tapeOf(st) {
   if (tapes.has(st.id)) return tapes.get(st.id);
   await Sounds.load(); if (tapes.has(st.id)) return tapes.get(st.id);
-  castVoices(st); const t = { story: st, chunks: [], writing: false, queued: false }; tapes.set(st.id, t); chunk(t); t.loading = true;
+  castVoices(st, prefs.off); const t = { story: st, chunks: [], writing: false, queued: false }; tapes.set(st.id, t); chunk(t); t.loading = true;
   if (st.id === "example") await loadExample(t);
   await Promise.all(t.chunks.map(async c => { c.pcm ||= pcms.get(c.key) || (await disk("audio", "readonly", s => s.get(c.key)))?.pcm; if (c.pcm) pcms.set(c.key, c.pcm); }));
+  if (st.id !== "example" && t.chunks.some(c => !c.pcm) && [st.narrator, ...st.cast].some(c => !VOICES[c.voice])) { modernise(st); chunk(t); saveStory(st); } // part of an old story's audio is gone: voice it all anew
   t.loading = false; return t;
 }
+const modernise = st => { for (const c of [st.narrator, ...st.cast]) { c.voice = modernVoice(c); delete c.pitch; } };
 async function loadExample(t) { // voiced ahead of time, so it plays at once; tools/example.mjs makes these files
   try {
     const [idx, mp3] = await Promise.all([fetch("example/index.json").then(r => r.json()), fetch("example/example.mp3").then(r => r.arrayBuffer())]);
@@ -312,7 +226,7 @@ function place(sec) { const t = P.tape; let i = 0, x = 0; while (i < t.chunks.le
 function lead() { // seconds to wait so that playback never has to stop: plays the rest of the story out in advance
   const t = P.tape, rest = t.chunks.slice(P.i); if (!t.writing && rest.every(c => c.pcm)) return 0; if (!engine.perSec) return null;
   const crew = engine.workers.length || 1, each = engine.perSec / crew / 1.05, free = Array(crew).fill(0), due = new Map(), time = performance.now(); let at = 0, wait = 0;
-  engine.workers.forEach((w, i) => { if (w.job) due.set(w.job.key, free[i] = Math.max(.1, (w.job.warm ? 1.5 : secs(w.job)) / each - (time - w.since) / 1000)); });
+  engine.workers.forEach((w, i) => { if (w.job) due.set(w.job.key, free[i] = Math.max(.1, secs(w.job) / each - (time - w.since) / 1000)); });
   const next = (len, from = 0) => { const i = free.indexOf(Math.min(...free)); return free[i] = Math.max(free[i], from) + len / each; };
   for (const c of rest) { const len = secs(c); if (!c.pcm) wait = Math.max(wait, (due.get(c.key) ?? next(len)) - at); at += len; }
   if (t.writing) { // what is still to be written, in pieces of six seconds or some 85 letters, at the speed the text has come so far
@@ -330,7 +244,7 @@ function sound() {
 }
 function hold() { if (P.sounding) { const s = now(); P.sounding = false; place(s); } P.on = false; audio.pause(); }
 function go() {
-  if (!P.tape) return; P.on = true; P.force = false; P.tape.queued = true;
+  if (!P.tape) return; if (!cloudKey() && P.tape.chunks.some(c => !c.pcm)) return askLink(go, "This story still has to be voiced."); P.on = true; P.force = false; P.tape.queued = true;
   if (P.tape.chunks.some(c => !c.pcm) || P.tape.writing) { startEngine(); pump(); }
   if (mayPlay()) sound(); else { load([quiet(.1)]); audio.play().catch(() => { }); } // phones allow sound only from a tap
   paint();
@@ -386,7 +300,7 @@ Written for the ear:
 - Do not tag dialogue with "said X", since each voice is different. Let the narrator describe actions and scene instead.
 
 Directing the voices. You are also the director: these voices can act, and they do what the word in brackets at the start of each line tells them.
-- Give every line one feeling from this list: ${Object.keys(FEELINGS).join(", ")}.
+- Give every line one feeling from this list: ${FEELINGS.join(", ")}.
 - Choose what this character feels at this very moment, from what has just happened to them and what they want, not from the mood of the whole story. Two characters in the same moment often feel different things.
 - Make the words carry the same feeling, because the voices also take their cue from them. Excited: quick, tumbling, exclamation marks. Scared or worried: short, broken off, "I... I think it moved." Sad or sleepy: slow and plain, long soft vowels. Grumpy: clipped. Curious: questions.
 - When a feeling turns partway through a speech, end the line there and start a new line for the same character with the new feeling.
@@ -450,9 +364,9 @@ async function write(prompt, base, words) {
   const drop = why => { tapes.delete(id); if (P.tape === t) { hold(); P.tape = null; } if (base.idea && !$("idea").value) { $("idea").value = base.idea; local.set("draft", base.idea); } say(why); drawShelf(); paint(); };
   const take = (raw, done) => {
     if (!tapes.has(id)) return; const st = parse(raw, base, done), old = t.story;
-    st.narrator = old.narrator; // a voice, once given, stays: some of its lines are already spoken
-    for (const c of st.cast) { const was = old.cast.find(o => o.name === c.name) || { voice: base.voices?.[c.name]?.[0], pitch: base.voices?.[c.name]?.[1] }; if (was.voice) { c.voice = was.voice; c.pitch = was.pitch; } }
-    castVoices(st); if (engine.cloud !== "on") for (const c of [st.narrator, ...st.cast]) voiceFile(c.voice).catch(() => { });
+    st.narrator = old.narrator || base.narrator || { voice: narrator() }; // a voice, once given, stays: some of its lines are already spoken
+    for (const c of st.cast) { const was = old.cast.find(o => o.name === c.name) || { voice: base.voices?.[c.name] }; if (was.voice) c.voice = was.voice; }
+    castVoices(st, prefs.off);
     t.story = st; t.letters = raw.length; t.words = st.lines.reduce((n, l) => n + (l.text ? l.text.split(/\s+/).length : 0), 0);
     chunk(t); pump(); arrived(); if (st.title !== old.title) drawShelf(); paint();
   };
@@ -474,28 +388,29 @@ function askKey(then) {
 addEventListener("storywriter:change", () => { if (StoryWriter.ready()) { startEngine(); const then = pending; pending = null; if (then) { say(""); then(); } } paint(); });
 $("settings").onclick = () => StoryWriter.openSettings();
 $("form").onsubmit = e => {
-  e.preventDefault(); if (!StoryWriter.ready()) { startEngine(); return askKey(() => $("form").requestSubmit()); }
+  e.preventDefault(); if (!cloudKey()) return askLink(() => $("form").requestSubmit(), "Your story needs voices first."); if (!StoryWriter.ready()) { startEngine(); return askKey(() => $("form").requestSubmit()); }
   const o = { idea: $("idea").value.trim(), age: picked("age"), theme: picked("theme"), mood: picked("mood"), mins: +picked("mins") }, b = brief(o);
   clearIdea(); write(b.text, { idea: o.idea, age: o.age, mood: o.mood, theme: o.theme, minutes: o.mins }, b.words);
 };
 $("more").onclick = () => {
-  const st = P.tape?.story; if (!st) return; if (!StoryWriter.ready()) return askKey(() => $("more").click()); const o = { idea: "", age: st.age || "5-6", theme: "auto", mood: st.mood || "adventure", mins: st.minutes || 5 }, b = brief(o);
+  const st = P.tape?.story; if (!st) return; if (!cloudKey()) return askLink(() => $("more").click(), "The next episode needs voices first."); if (!StoryWriter.ready()) return askKey(() => $("more").click()); const o = { idea: "", age: st.age || "5-6", theme: "auto", mood: st.mood || "adventure", mins: st.minutes || 5 }, b = brief(o);
   const script = st.lines.filter(l => l.text).map(l => `${l.who}${l.feel ? ` (${l.feel})` : ""}: ${l.text}`).join("\n");
-  write(`${b.text}\n\nThis is the next episode of a series. Ignore "Idea from the family" above. Bring back the main characters with exactly the same names, kinds and personalities, start a fresh adventure that makes sense on its own, and give it a different learning goal. The last episode was "${st.title}":\n\n${script}`, { idea: "", age: o.age, mood: o.mood, theme: "auto", minutes: o.mins, narrator: st.narrator, voices: Object.fromEntries(st.cast.map(c => [c.name, [c.voice, c.pitch]])) }, b.words);
+  write(`${b.text}\n\nThis is the next episode of a series. Ignore "Idea from the family" above. Bring back the main characters with exactly the same names, kinds and personalities, start a fresh adventure that makes sense on its own, and give it a different learning goal. The last episode was "${st.title}":\n\n${script}`, { idea: "", age: o.age, mood: o.mood, theme: "auto", minutes: o.mins, narrator: { voice: modernVoice(st.narrator) }, voices: Object.fromEntries(st.cast.map(c => [c.name, modernVoice(c)])) }, b.words);
 };
 
 /* ---------- drawing ---------- */
 const PLAY = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5v17L21 12Z"/></svg>`, PAUSE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>`;
 const clock = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 const about = s => s < 50 ? "about " + Math.max(5, Math.ceil(s / 10) * 10) + " seconds" : "about " + Math.ceil(s / 60) + (s > 60 ? " minutes" : " minute");
-const loadingText = () => engine.cloud === "waking" && !engine.local ? "Waking up the fast voices" : engine.got < TOTAL ? (local.get("have") === PACK ? "Waking up the voices" : `Downloading the voices, first time only: ${Math.round(engine.got / 1e6)} of ${Math.round(TOTAL / 1e6)} MB`) : "Waking up the voices";
+const loadingText = () => "Waking up the voices";
 let painting; function paint() { painting ||= requestAnimationFrame(() => { painting = 0; draw(); }); }
 let seeking = false;
 function draw() {
   $("key").hidden = StoryWriter.ready();
-  $("fast").hidden = engine.cloud !== "off"; $("fast").textContent = !cloudKey() ? "Connect the fast voices" : refused ? "The fast voices refused this link. Connect again" : "Connect the fast voices again";
-  $("slow").hidden = engine.cloud !== "off"; $("slow").textContent = cloudKey() ? "The fast voices can't be reached, so this device is making the voices." : "This device is making the voices. That can take a minute or more for a story.";
-  $("size").textContent = engine.cloud === "on" ? "Fast voices are on." : engine.cloud === "waking" ? "Waking up the fast voices" : local.get("have") === PACK ? "" : engine.state === "loading" ? loadingText() : "First time only: downloads the voices, about 105 MB. Do it on Wi-Fi, before you leave.";
+  const off = !cloudKey() || engine.state === "failed"; $("slow").hidden = $("fast").hidden = !off;
+  $("slow").firstChild.data = !cloudKey() ? "Stories are voiced by your own voice server. Connect it with its private link to make one. The example plays without it. " : engine.error; $("how").hidden = !!cloudKey();
+  $("fast").textContent = refused || !cloudKey() ? "Connect the voices" : "Try again";
+  $("size").textContent = engine.cloud === "on" ? "The voices are ready." : engine.cloud === "waking" ? loadingText() : "";
   for (const [id, n] of notes) { const s = stateOf(id); if (n.textContent !== s) n.textContent = s; }
   const t = P.tape; $("bar").hidden = !t; if (!t) return;
   const len = length(t) || 1, at = now(); let x = 0; const runs = [];
@@ -509,8 +424,8 @@ function draw() {
   else if (P.on && !P.sounding) {
     if (engine.state === "loading") msg = loadingText(); else if (!t.chunks.length) msg = "Claude is writing the first lines"; else if (L > 0) { msg = `Starts by itself in ${about(L)} `; if (t.chunks[P.i]?.pcm && L > 5) act = "Start now"; } else msg = "Voicing the first lines";
   }
-  if (st.dataset.m !== msg + act) { st.dataset.m = msg + act; st.textContent = msg; if (act) st.append(el("button", { className: "txt", textContent: act, onclick() { if (act === "Start now") { P.force = true; sound(); } else { engine.workers.forEach(w => w.terminate()); Object.assign(engine, { workers: [], state: "off", cloud: "off", local: false }); startEngine(); } } })); }
-  $("save").hidden = !full; $("more").disabled = $("fxs").disabled = t.writing;
+  if (st.dataset.m !== msg + act) { st.dataset.m = msg + act; st.textContent = msg; if (act) st.append(el("button", { className: "txt", textContent: act, onclick() { if (act === "Start now") { P.force = true; sound(); } else { $("fast").click(); } } })); }
+  $("save").hidden = !full; $("more").disabled = $("fxs").disabled = $("cast").disabled = t.writing;
 }
 function stateOf(id) {
   const t = tapes.get(id), s = t?.story || shelf.find(s => s.id === id) || example;
@@ -568,9 +483,42 @@ function search(t, i, swap) {
   $("picklist").replaceChildren(el("li", { className: "find" }, box, btn("Back", back)), el("li", { className: "found" }, said, list)); $("pick").scrollTop = 0; show(); box.focus(); box.select();
 }
 
+/* ---------- choosing the voices ---------- */
+const hearVoice = (v, i) => { if (P.on) press(); tryout?.pause(); tryout = new Audio(`voices/${v}-${i}.mp3`); tryout.play().catch(() => { }); };
+const sorted = first => [first, ...Object.keys(KINDS).filter(k => k !== first)].filter(k => KINDS[k]);
+// Every voice, kind by kind: the lines it speaks, written as in a script, a button for each, and whatever actions gives.
+function voiceList(kinds, actions) {
+  return kinds.flatMap(k => [el("li", { className: "scene" }, KINDS[k].title), el("li", { className: "lines" }, ...KINDS[k].say.map(([feel, text]) => el("p", { className: "soft" }, el("b", { textContent: `(${feel}) ` }), text))),
+    ...ORDER.filter(v => VOICES[v].kind === k).map(v => el("li", { className: "voice" }, el("p", {}, el("b", { textContent: VOICES[v].name }), " " + VOICES[v].about), el("div", { className: "row" }, ...KINDS[k].say.map(([feel], i) => btn(feel, () => hearVoice(v, i), `Hear ${VOICES[v].name}, ${feel}`))), el("div", { className: "row" }, ...actions(v))))]);
+}
+$("vox").onclick = () => { // for the stories to come
+  $("picktitle").textContent = "Voices"; $("pickdone").textContent = "Done";
+  const off = new Set(prefs.off), keep = () => { prefs.off = [...off]; local.set("prefs", prefs); voicesNote(); }, tells = [];
+  const actions = v => {
+    const tell = btn("", () => { prefs.narrator = v; keep(); tells.forEach(f => f()); }), box = el("input", { type: "checkbox", checked: !off.has(v), onchange() { box.checked ? off.delete(v) : off.add(v); keep(); } });
+    const f = () => { const on = narrator() === v; tell.textContent = on ? "Tells the stories" : "Make storyteller"; tell.setAttribute("aria-pressed", on); }; f(); tells.push(f);
+    return [tell, el("label", { className: "may" }, box, "Can play characters")];
+  };
+  $("picklist").replaceChildren(el("li", { className: "find" }, el("p", {}, "Tap a feeling to hear a voice say that line. Pick one storyteller, and untick any voice you don't want in new stories.")), ...voiceList(Object.keys(KINDS), actions)); $("pick").showModal(); $("pick").scrollTop = 0;
+};
+$("cast").onclick = () => { const t = P.tape; if (!t || t.writing) return; hold(); paint(); $("pick").showModal(); players(t); $("pick").scrollTop = 0; };
+function players(t, focus) { // who plays whom in this story
+  $("picktitle").textContent = "Voices in this story"; $("pickdone").textContent = "Done"; const st = t.story;
+  $("picklist").replaceChildren(...[[st.narrator, "Narrator", "woman"], ...st.cast.map(c => [c, c.name, kindOf(c.kind)])].map(([c, name, kind]) => el("li", { className: "cue" }, el("p", {}, el("b", { textContent: name }), ` played by ${VOICES[c.voice]?.name || "a voice from before"}`),
+    btn("Change", () => {
+      $("picktitle").textContent = "A voice for " + name; const back = () => { players(t, name); $("pick").scrollTop = 0; };
+      $("picklist").replaceChildren(el("li", { className: "find" }, el("p", {}, "The lines are voiced again when you play the story."), btn("Back", back)), ...voiceList(sorted(kind), v => [btn(c.voice === v ? "Chosen" : "Use", () => { tryout?.pause(); recast(t, c, v); back(); }, `Use ${VOICES[v].name} for ${name}`)])); $("pick").scrollTop = 0;
+    }, "Change the voice of " + name))));
+  if (focus) $("picklist").querySelector(`[aria-label="Change the voice of ${CSS.escape(focus)}"]`)?.focus();
+}
+function recast(t, c, v) {
+  const at = P.tape === t ? now() / length(t) : 0; if (!VOICES[c.voice]) modernise(t.story); c.voice = v; delete c.pitch; chunk(t); t.queued = false; if (P.tape === t) place(at * length(t));
+  if (t.story.id !== "example") { const done = local.get("done", {}); delete done[t.story.id]; local.set("done", done); saveStory(t.story); } finished(t); drawShelf();
+}
+
 /* ---------- saying the idea instead of typing it ---------- */
 // The browser's own speech recognition where there is one, as the words then appear while they are spoken. Elsewhere (Firefox)
-// it records, and the same graphics card that makes the fast voices writes it down.
+// it records, and the voice server writes it down.
 let Listener = /Firefox/.test(navigator.userAgent) ? null : window.SpeechRecognition || window.webkitSpeechRecognition;
 async function record(b, show, done) { // resolves to a function that stops it
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -591,7 +539,7 @@ async function record(b, show, done) { // resolves to a function that stops it
       for (const until = Date.now() + 40000; ;) try { // it may still be waking up
         const a = await fetch(`https://${host}.modal.direct/`, { method: "POST", body, signal: AbortSignal.timeout(20000) }); if (!a.ok) throw Object.assign(new Error(), { status: a.status }); words = (await a.text()).trim(); heardCloud = Date.now(); break;
       } catch (e) { if (e.status && e.status !== 503 || Date.now() > until) throw e; await wait(500); }
-    } catch (e) { console.warn(e.message); why = e.status === 401 ? "The fast voices refused this link. Connect them again to speak your idea." : "Couldn't write that down. Try again."; }
+    } catch (e) { console.warn(e.message); why = e.status === 401 ? "The voice server refused this link. Connect it again to speak your idea." : "Couldn't write that down. Try again."; }
     b.disabled = false; done(words, why);
   };
   r.start(); show(true); return end;
@@ -601,7 +549,7 @@ async function record(b, show, done) { // resolves to a function that stops it
   const add = heard => { heard = heard.charAt(0).toUpperCase() + heard.slice(1); text.value = [before, heard].filter(Boolean).join(before && !/[.!?]$/.test(before) ? ". " : " ").slice(0, 1500); };
   const tape = async () => {
     if (taping) return taping(); if (starting) return; if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return say("This browser can't record.");
-    if (!cloudKey()) { $("fast").click(); $("linksaid").textContent = "In this browser, speaking your idea needs the fast voices."; return; }
+    if (!cloudKey()) return askLink(tape, "In this browser, speaking your idea needs the voice server.");
     if (P.on) press(); say(""); soon(); before = text.value.trim(); starting = true;
     try { taping = await record(b, show, (words, why) => { taping = null; show(false); if (words) { add(words); local.set("draft", text.value); $("write").focus(); } else say(why); }); }
     catch (e) { say(e.name === "NotAllowedError" ? WHY["not-allowed"] : e.name === "NotFoundError" ? WHY["audio-capture"] : "The microphone didn't start. Try again."); }
@@ -641,15 +589,10 @@ $("save").onclick = async () => {
 $("play").onclick = press; $("back").onclick = () => skip(now() - 15); $("fwd").onclick = () => skip(now() + 15);
 $("seek").oninput = () => { seeking = true; }; $("seek").onchange = e => { seeking = false; if (P.tape) skip(e.target.value / 1000 * length(P.tape)); };
 addEventListener("keydown", e => { if (e.code === "Space" && P.tape && !/INPUT|TEXTAREA|BUTTON|SUMMARY/.test(e.target.tagName)) { e.preventDefault(); press(); } });
-if (local.get("trying")) { local.set("noGpu", Date.now()); local.set("trying", 0); }
 
 /* ---------- start ---------- */
 drawShelf(); fetch("example.json").then(r => r.json()).then(d => { example = d; drawShelf(); }).catch(() => { });
-// Have the voices awake before they are needed. The first time that is a large download: start at once on a computer,
-// but wait for a sign of interest on a phone or a metered connection.
-const link = navigator.connection || {};
-readLink();
-if (cloudKey() || local.get("have") === PACK || !(phone || link.saveData || link.type === "cellular")) startEngine();
+readLink(); startEngine(); // have the voices awake before they are needed
 if (navigator.serviceWorker) {
   navigator.serviceWorker.register("sw.js").catch(() => { });
   // A tab left open for a while looks for a newer version when it is shown again, and opens it unless something is going on.

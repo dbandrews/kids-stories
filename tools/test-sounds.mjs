@@ -7,9 +7,9 @@ const TYPES = { html: "text/html", js: "text/javascript", json: "application/jso
 const site = http.createServer((q, r) => { const f = path.join(root, decodeURIComponent(q.url.split("?")[0]).slice(14) || "index.html"); if (!fs.existsSync(f)) return r.writeHead(404).end(); r.writeHead(200, { "content-type": TYPES[f.split(".").pop()] || "application/octet-stream" }).end(fs.readFileSync(f)); });
 await new Promise(r => site.listen(0, "127.0.0.1", r)); const url = `http://127.0.0.1:${site.address().port}/kids-stories/`;
 const mock = spawn(process.execPath, [root + "/tools/mock-anthropic.mjs", "--port", "8791", "--ttft", "300", "--tps", "400", "--script", root + "/tools/sounds/story.txt"], { stdio: "ignore" });
-let most = 0, busy = 0; // a voice server that hums each line, as long as it would take to say
+const asked = [], VOICES = JSON.parse(fs.readFileSync(root + "/server/prints.json", "utf8")); let model = "", most = 0, busy = 0; // a voice server that hums each line, as long as it would take to say
 const hum = http.createServer(async (q, r) => {
-  let b = ""; for await (const c of q) b += c; const j = JSON.parse(b), head = { "access-control-allow-origin": "*" }; if (j.wake) return r.writeHead(200, head).end();
+  let b = ""; for await (const c of q) b += c; const j = JSON.parse(b), head = { "access-control-allow-origin": "*" }; if (j.wake) return r.writeHead(200, head).end(); asked.push(j); if (!VOICES[j.voice]) return r.writeHead(400, head).end();
   most = Math.max(most, ++busy); await wait(150); busy--; const n = Math.round(j.text.length / 15 * 24000), a = new Int16Array(n); for (let i = 0; i < n; i++) a[i] = 3000 * Math.sin(i * .05); r.writeHead(200, head).end(Buffer.from(a.buffer));
 }).listen(8792, "127.0.0.1");
 const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + tmp + "/p", "--no-first-run", "--mute-audio", "--autoplay-policy=no-user-gesture-required", "about:blank"], { stdio: "ignore", detached: true });
@@ -18,7 +18,7 @@ const ws = new WebSocket(tab.webSocketDebuggerUrl); await new Promise(r => ws.on
 const cdp = (method, params = {}) => new Promise((r, j) => { calls.set(++n, [r, j]); ws.send(JSON.stringify({ id: n, method, params })); });
 ws.onmessage = ({ data }) => {
   const { id, method, params: p, result, error } = JSON.parse(data); if (id) { const [r, j] = calls.get(id); return error ? j(new Error(error.message)) : r(result); }
-  if (method === "Fetch.requestPaused") { if (p.request.postData?.includes("messages")) prompt = JSON.parse(p.request.postData).messages[0].content; cdp("Fetch.continueRequest", { requestId: p.requestId, url: p.request.url.replace("https://api.anthropic.com", "http://127.0.0.1:8791").replace(/https:\/\/[^/]+modal\.direct/, "http://127.0.0.1:8792") }).catch(() => { }); }
+  if (method === "Fetch.requestPaused") { if (p.request.postData?.includes("messages")) ({ model, messages: [{ content: prompt }] } = JSON.parse(p.request.postData)); cdp("Fetch.continueRequest", { requestId: p.requestId, url: p.request.url.replace("https://api.anthropic.com", "http://127.0.0.1:8791").replace(/https:\/\/[^/]+modal\.direct/, "http://127.0.0.1:8792") }).catch(() => { }); }
   if (method === "Runtime.exceptionThrown") trouble.push(p.exceptionDetails.exception?.description); if (method === "Log.entryAdded" && p.entry.level === "error" && !/405/.test(p.entry.text)) trouble.push(p.entry.text + " " + p.entry.url);
 };
 for (const d of ["Page", "Runtime", "Log"]) await cdp(d + ".enable"); await cdp("Fetch.enable", { patterns: [{ urlPattern: "https://api.anthropic.com/*" }, { urlPattern: "https://*.modal.direct/*" }] });
@@ -67,6 +67,21 @@ try {
   /* ---------- the example, and sounds switched off ---------- */
   await run(`T().play("example")`); await until(`T().P.tape?.story.id === "example" && T().P.track`); ok("the example has sounds", await run(`T().P.tape.chunks.filter(c => c.spots.length).length`) >= 6); await run(`$("#play").click()`);
   await run(`($("#fx-off").click(), $("#write").click())`); await until(`T().P.tape.story.id !== "example"`); await wait(600); ok("off: Claude isn't asked for sounds", !/SOUND: name/.test(prompt));
-  ok("no errors", !trouble.length, trouble);
+  /* ---------- voices and writer ---------- */
+  const bodies = asked; await until(`!T().P.tape.writing && T().P.tape.chunks.every(c => c.pcm)`, 30); if (await run(`T().P.on`)) await run(`$("#play").click()`);
+  ok("every character has a voice of its own", await run(`(({ narrator: n, cast }) => new Set([n, ...cast].map(c => c.voice)).size === cast.length + 1 && cast.every(c => VOICES[c.voice]))(T().P.tape.story)`), await run(`T().P.tape.story.cast.map(c => [c.kind, c.voice])`));
+  const who = await run(`T().P.tape.story.cast[0].name`); bodies.length = 0; await run(`$("#cast").click()`); await shot("cast"); await run(`$('[aria-label="Change the voice of ${who}"]').click()`); await shot("change"); await run(`$('[aria-label="Use Fizz for ${who}"]').click()`);
+  ok("a character gets another voice, and it is saved", await run(`JSON.parse(localStorage.getItem("st.shelf"))[0].cast[0].voice === "fizz"`)); await run(`($("#pickdone").click(), $("#play").click())`); await until(`T().P.tape.chunks.every(c => c.pcm)`);
+  ok("only that character is voiced again", bodies.length > 0 && bodies.every(b => b.voice === "fizz" && b.feel === undefined | typeof b.feel === "string"), bodies.length); await run(`$("#play").click()`);
+  await run(`$("#vox").click()`); await shot("voices"); ok("nothing sticks out of the voices", await run(`$("#pick").scrollWidth <= $("#pick").clientWidth`));
+  ok("every sample is there", await run(`(async () => { const all = ORDER.flatMap(v => KINDS[VOICES[v].kind].say.map((_, i) => "voices/" + v + "-" + i + ".mp3")); return (await Promise.all(all.map(u => fetch(u).then(r => r.ok)))).every(Boolean) && $("#pick").querySelectorAll(".voice").length === ORDER.length; })()`));
+  await run(`([...document.querySelectorAll("#pick .voice")].forEach(li => { const n = li.querySelector("b").textContent; if (n === "Edmund") li.querySelector("[aria-pressed]").click(); if (["Poppy", "Hazel", "June", "Nora"].includes(n)) li.querySelector("input").click(); }), $("#pickdone").click())`);
+  ok("the choice shows on the page", /Edmund/.test(await run(`$("#voxsum").textContent`)) && /34 of 38/.test(await run(`$("#voxsum").textContent`)), await run(`$("#voxsum").textContent`));
+  await run(`($("#writer").value = "claude-sonnet-5-6", $("#writer").dispatchEvent(new Event("change", { bubbles: true })), $("#write").click())`); await until(`T().P.tape.story.cast.length > 1`); ok("the chosen writer is asked", model === "claude-sonnet-5-6", model); ok("and the chosen storyteller reads", await run(`T().P.tape.story.narrator.voice === "edmund" && T().P.tape.story.cast.every(c => !["poppy", "hazel", "june", "nora"].includes(c.voice))`), await run(`T().P.tape.story.cast.map(c => [c.kind, c.voice])`)); await until(`!T().P.tape.writing`, 30);
+  ok("no errors", !trouble.length, trouble); trouble.length = 0;
+  // a story from the time of the earlier voices
+  await run(`(() => { const s = JSON.parse(localStorage.getItem("st.shelf"))[0]; Object.assign(s, { id: "old", at: 1, narrator: { voice: "af_heart", pitch: 1 } }); s.cast.forEach((c, i) => Object.assign(c, { voice: ["bf_emma", "am_fenrir", "am_eric", "af_kore"][i], pitch: [1, .8, 1.35, 1][i] })); localStorage.setItem("st.shelf", JSON.stringify([s])); location.reload(); })()`); await wait(500);
+  await until(`T().engine.cloud === "on"`); await run(`T().play("old")`); await until(`T().P.tape?.chunks.length && T().P.tape.chunks.every(c => c.pcm)`, 30); ok("an old story gets new voices", await run(`[T().P.tape.story.narrator, ...T().P.tape.story.cast].every(c => VOICES[c.voice])`), await run(`T().P.tape.story.cast.map(c => c.voice)`));
+  const real = trouble.filter(t => !/ERR_FAILED .*\/sounds\//.test(t)); ok("no errors after opening it again", !real.length, real); // opening the page again cuts off the sounds being fetched
 } catch (e) { ok("finished", false, e.message); await shot("stopped").catch(() => { }); console.log(trouble); }
 console.log(failed ? failed + " FAILED" : "All good"); mock.kill(); hum.close(); site.close(); try { process.kill(-chrome.pid); } catch { } await wait(800); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); process.exit(failed ? 1 : 0);

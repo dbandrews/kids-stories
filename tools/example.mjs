@@ -1,4 +1,4 @@
-// Voices example.json with the site itself, in headless Chrome, with the expressive voices if .env.voices has a link to them, and writes example/example.mp3 and example/index.json.
+// Voices example.json with the site itself, in headless Chrome, using the voice server that .env.voices has a link to, and writes example/example.mp3 and example/index.json.
 // Run it after changing example.json, the cast in voices.js, or how app.js cuts lines into pieces. Needs Chrome and ffmpeg.
 //   node tools/example.mjs [path to Chrome]
 import http from "node:http"; import fs from "node:fs"; import os from "node:os"; import path from "node:path"; import { spawn, execFileSync } from "node:child_process";
@@ -7,7 +7,7 @@ const TYPES = { html: "text/html", js: "text/javascript", json: "application/jso
 async function inPage() { // runs in the page
   const T = window.storyTheatre, wait = ms => new Promise(r => setTimeout(r, ms));
   while (!document.querySelector("#shelf .open")) await wait(100);
-  await T.play("example", false); const t = T.P.tape; t.queued = true; T.startEngine(); for (let i = 0; LINKED && T.engine.cloud !== "on"; i++) { if (i > 600) throw Error("no fast voices"); await wait(100); } while (!t.chunks.every(c => c.pcm)) await wait(300);
+  await T.play("example", false); const t = T.P.tape; t.queued = true; T.startEngine(); for (let i = 0; T.engine.cloud !== "on"; i++) { if (i > 600) throw Error("no voices"); await wait(100); } while (!t.chunks.every(c => c.pcm)) await wait(300);
   const n = t.chunks.map(c => c.pcm.length), all = new Int16Array(n.reduce((s, x) => s + x + GAP, 0)), index = []; let at = 0;
   for (const c of t.chunks) { all.set(c.pcm, at); index.push([at, c.pcm.length]); at += c.pcm.length + GAP; }
   const coded = await (await fetch("/save", { method: "POST", body: all })).arrayBuffer();
@@ -27,9 +27,9 @@ const server = http.createServer(async (q, r) => {
   let body = fs.readFileSync(file); if (p === "index.html") body = body.toString().replace("</body>", '<script src="tools/example-page.js"></script></body>');
   r.writeHead(200, { "content-type": TYPES[p.split(".").pop()] || "application/octet-stream" }).end(body);
 });
-let link = ""; try { link = fs.readFileSync(path.join(root, ".env.voices"), "utf8").match(/#voices=[^']+/)[0]; } catch { }
+const link = fs.readFileSync(process.env.VOICES_ENV || path.join(root, ".env.voices"), "utf8").match(/#voices=[^']+/)[0];
 const base = server.listeners("request")[0]; server.removeAllListeners("request");
-server.on("request", (q, r) => q.url === "/tools/example-page.js" ? r.writeHead(200, { "content-type": TYPES.js }).end(`const GAP = ${GAP}, LINKED = ${!!link}; (${inPage})()`) : base(q, r));
+server.on("request", (q, r) => q.url === "/tools/example-page.js" ? r.writeHead(200, { "content-type": TYPES.js }).end(`const GAP = ${GAP}; (${inPage})()`) : base(q, r));
 await new Promise(f => server.listen(0, "127.0.0.1", f));
 const chrome = spawn(process.argv[2] || "google-chrome", ["--headless=new", "--user-data-dir=" + tmp + "/profile", "--no-first-run", `http://localhost:${server.address().port}/${link}`], { stdio: "ignore", detached: true });
 const { off, index } = await finished; fs.writeFileSync(path.join(root, "example/index.json"), JSON.stringify(index));

@@ -2,28 +2,20 @@
 
     sh server/deploy.sh      deploys it and prints the link that connects a browser to it
 
-One request voices one piece of text and returns 16-bit mono audio at 24 kHz. ZONOS3-Mini speaks it, in the voice of one of the
-site's Kokoro characters and with the feeling the script asks for. Kokoro itself stays loaded and takes over any line that comes
-out garbled. Requests are plain text posts with the code inside, which browsers send without asking permission first (no CORS
+One request voices one piece of text and returns 16-bit mono audio at 24 kHz. ZONOS3-Mini speaks it, as one of the
+voices in voices.js (prints.json holds what makes each one itself) and with the feeling the script asks for. Requests are plain text posts with the code inside, which browsers send without asking permission first (no CORS
 preflight, so one round trip less).
 """
 import base64, hmac, io, json, os, re, subprocess, time, urllib.request
 import modal
 
-VOICES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "voices")
 PRINTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prints.json")
-WEIGHTS = "/kokoro"
-
-
-def fetch_weights():
-    from huggingface_hub import hf_hub_download
-    for f in ("config.json", "kokoro-v1_0.pth"):
-        hf_hub_download("hexgrad/Kokoro-82M", f, local_dir=WEIGHTS)
+EARS = "/ears"
 
 
 def fetch_ears():
     import whisper
-    whisper.load_model("small.en", device="cpu", download_root=WEIGHTS)
+    whisper.load_model("small.en", device="cpu", download_root=EARS)
 
 
 image = (
@@ -35,17 +27,13 @@ image = (
         ". $HOME/.cargo/env && cd /z/servers/ggml && cmake -B build -DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=89 -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined && cmake --build build -j16 --target zonos3-server",
         "pip install huggingface_hub && cd /z/servers/ggml && hf download Zyphra/ZONOS3-Mini gguf/backbone-ptq.gguf gguf/zac-keep2.gguf gguf/spk-encoder.gguf gguf/steer.gguf --local-dir .")
     .run_commands("cd /z/servers/ggml && hf download Zyphra/ZONOS3-Mini gguf/backbone-ptq-edit.gguf --local-dir .")
-    .pip_install("torch==2.8.0", "kokoro==0.9.4", "numpy", "phonemizer-fork", "espeakng-loader", "huggingface_hub", "uvicorn")
-    .run_function(fetch_weights)
-    .pip_install("openai-whisper==20250625")
+    .pip_install("torch==2.8.0", "numpy", "uvicorn", "openai-whisper==20250625")
     .run_function(fetch_ears)
-    .add_local_dir(VOICES, "/voices", ignore=["samples/**"])
     .add_local_file(PRINTS, "/prints.json")
 )
 app = modal.App("kids-stories-voices", image=image)
 
 RATE = 24000
-PUNCT = re.compile(r'(?:\s*[;:,.!?¡¿—…"«»“”(){}\[\]]+\s*)+')
 SOUNDS = [(r"\b(h+m+|mm+)\b", "hmm"), (r"\bsh+\b", "shush"), (r"\bbrr+\b", "burr"), (r"\bgrr+\b", "gurr"), (r"\bzz+\b", "zizz"), (r"\bss+\b", "hiss"), (r"\bpf+t?\b", "puff"), (r"\bow+\b", "ouw")]
 SWAPS = [(r"[‘’]", "'"), (r"[“”«»]", '"'), (r"[()*_#~]", " "), (r"\s[–-]\s|--+", " — "), (r"\.{3,}", "…"),
          (r"\bDr\.(?= [A-Z])", "Doctor"), (r"\bMr\.(?= [A-Z])", "Mister"), (r"\bMrs\.(?= [A-Z])", "Missus"), (r"\bMs\.(?= [A-Z])", "Miss"),
@@ -58,34 +46,11 @@ def tidy(t):
     return t.strip()
 
 
-def speakers():
-    import espeakng_loader
-    from phonemizer.backend import EspeakBackend
-    from phonemizer.backend.espeak.wrapper import EspeakWrapper
-    EspeakWrapper.set_library(espeakng_loader.get_library_path()); EspeakWrapper.set_data_path(espeakng_loader.get_data_path())
-    return {b: EspeakBackend("en-gb" if b else "en-us", with_stress=True, language_switch="remove-flags") for b in (False, True)}
-
-
-def to_phonemes(text, british, speak):
-    text, parts, at = tidy(text), [], 0
-    for m in PUNCT.finditer(text):
-        if m.start() > at: parts.append((0, text[at:m.start()]))
-        parts.append((1, m[0])); at = m.end()
-    if at < len(text): parts.append((0, text[at:]))
-    said = iter(speak[british].phonemize([s for p, s in parts if not p], strip=True)) if any(not p for p, _ in parts) else iter(())
-    out = "".join(s if p else next(said) for p, s in parts)
-    out = out.replace("ʲ", "j").replace("r", "ɹ").replace("x", "k").replace("ɬ", "l")
-    out = re.sub(r' z(?=[;:,.!?¡¿—…"«»“” ]|$)', "z", out)
-    return (out if british else re.sub(r"nˈaɪnti(?!ː)", "nˈaɪndi", out)).strip()
-
-
-def finish(wave, pitch, level=.1):
+def finish(a, level):
     import numpy as np
-    n = int((len(wave) - 1) / pitch)
-    a = np.interp(np.arange(n) * pitch, np.arange(len(wave)), wave)  # moves the pitch; the model was asked for the opposite tempo
     peak = float(np.abs(a).max(initial=0)); gate = max(.004, peak * .02); loud = np.flatnonzero(np.abs(a) >= gate)
     if not len(loud): return np.zeros(RATE // 4, np.int16)
-    a = a[max(0, loud[0] - int(RATE * .03)):min(n, loud[-1] + int(RATE * .08))]  # trim silence, keep a breath either side
+    a = a[max(0, loud[0] - int(RATE * .03)):min(len(a), loud[-1] + int(RATE * .08))]  # trim silence, keep a breath either side
     v = a[np.abs(a) > gate]; rms = float(np.sqrt((v * v).mean())) if len(v) else 1
     i = np.arange(len(a)); edge = np.minimum(1, np.minimum(i, len(a) - i) / 240)
     return (a * min(level / (rms or 1), .95 / (peak or 1), 6) * edge * 32767).astype(np.int16)
@@ -133,49 +98,25 @@ def engine_ready(engine):
 
 
 def act(text, voiceprint, speed, feeling):
-    """One line, acted. Returns None if it comes out far too long or short, which is what garbled speech looks like."""
+    """One line, acted. If it comes out far too long or short, which is what garbled speech looks like, it is spoken again."""
     import numpy as np
     controls, pace, level = FEELINGS[feeling]; text = tidy(text); size = len(text.encode())
-    due = size / (18.5 * speed * pace) + .35
-    for seed in (1, 2):
+    due = size / (18.5 * speed * pace) + .35; best = None
+    for seed in (1, 2, 3):
         ask = {"text": text, "language": "en_us", "seed": seed, "speaker_embedding_base64": voiceprint, "speaker_mode": "embedding", "stream": False, "format": "pcm",
                "controls": controls, "laci": True, "condition_values": {"speaking_rate": min(29, max(6.6, size / due))}}
         wave = np.frombuffer(urllib.request.urlopen(urllib.request.Request(ENGINE + "/v2/generate", json.dumps(ask).encode(), {"Content-Type": "application/json"}), timeout=25).read(), np.float32)
         n = int(len(wave) * RATE / 44100); soft = np.convolve(wave, np.hanning(5)[1:-1] / 2, "same") if n else wave
-        pcm = finish(np.interp(np.arange(n) * 44100 / RATE, np.arange(len(wave)), soft), 1, .1 * 10 ** (level / 20)) if n else wave
-        if .45 * due - .2 < len(pcm) / RATE < 1.9 * due + .8 and np.abs(pcm).max() > 1000: return pcm
-
-
-CREW = 1  # processes that hold the Kokoro voices, for the odd line that needs them
-
-
-def singer(pipe):
-    """One process of the crew: takes a line at a time and answers with its sound."""
-    import numpy as np, torch
-    from kokoro.model import KModel
-    model = KModel(repo_id="hexgrad/Kokoro-82M", config=f"{WEIGHTS}/config.json", model=f"{WEIGHTS}/kokoro-v1_0.pth").to("cuda").eval()
-    styles = {f[:-4]: torch.from_numpy(np.fromfile(f"/voices/{f}", np.float32).reshape(-1, 1, 256)).cuda() for f in os.listdir("/voices") if f.endswith(".bin")}
-    speak = speakers()
-
-    def say(text, voice, pitch, speed):
-        with torch.inference_mode():
-            ph = "".join(c for c in to_phonemes(text, voice[0] == "b", speak) if c in model.vocab)[:508]
-            if not ph: return finish([0.0] * 6000, 1)
-            wave = model(ph, styles[voice][min(len(ph), 509)], speed / pitch).cpu().numpy()
-        return finish(wave, pitch)
-
-    for text in ("Hello.", "Once upon a time, there was a story.", "The dragon froze outside the school gate, and nobody at all said a word. " * 2): say(text, "af_heart", 1, .85)
-    pipe.send(sorted(styles))
-    while True:
-        job = pipe.recv()
-        try: pipe.send(say(*job).tobytes())
-        except Exception as e: pipe.send(repr(e))
+        pcm = finish(np.interp(np.arange(n) * 44100 / RATE, np.arange(len(wave)), soft), .1 * 10 ** (level / 20)) if n else finish(np.zeros(1), 1)
+        off = abs(np.log(len(pcm) / RATE / due)); best = min(best or (off, pcm), (off, pcm), key=lambda b: b[0])
+        if .45 * due - .2 < len(pcm) / RATE < 1.9 * due + .8 and np.abs(pcm.astype(np.int32)).max() > 1000: return pcm
+    print("unsure of a line:", size, "letters,", feeling); return best[1]
 
 
 def listener(pipe):
     """Turns a spoken story idea into text, for browsers that can't do that themselves."""
     import numpy as np, whisper
-    model = whisper.load_model("small.en", device="cuda", download_root=WEIGHTS)
+    model = whisper.load_model("small.en", device="cuda", download_root=EARS)
     hear = lambda pcm: model.transcribe(np.frombuffer(pcm, np.int16).astype(np.float32) / 32768, language="en", temperature=0, condition_on_previous_text=False)
     hear(bytes(32000)); pipe.send("ready")
     while True:
@@ -203,30 +144,19 @@ class Voices:
         import multiprocessing, queue
         import numpy as np
         engine = start_engine(); self.prints = {}
-        for who, v in json.load(open("/prints.json")).items():
-            f = io.BytesIO(); np.save(f, np.array(v, np.float32)); voice, pitch = who.split("|")
-            self.prints.setdefault(voice, {})[float(pitch)] = base64.b64encode(f.getvalue()).decode()
-        ctx, self.crew, pipes = multiprocessing.get_context("spawn"), queue.LifoQueue(), []
-        for _ in range(CREW):
-            ours, theirs = ctx.Pipe(); ctx.Process(target=singer, args=(theirs,), daemon=True).start(); pipes.append(ours)
+        for who, v in json.load(open("/prints.json")).items(): f = io.BytesIO(); np.save(f, np.array(v, np.float32)); self.prints[who] = base64.b64encode(f.getvalue()).decode()
+        ctx = multiprocessing.get_context("spawn")
         ours, theirs = ctx.Pipe(); ctx.Process(target=listener, args=(theirs,), daemon=True).start()
-        for p in pipes: self.styles = set(p.recv()); self.crew.put(p)
         self.ears = queue.LifoQueue(); ours.recv(); self.ears.put(ours)
         engine_ready(engine)
-        for text in ("Once upon a time, there was a story.", "Hello!"): self.say(text, "af_heart", 1, .85, "happy")
+        for text in ("Once upon a time, there was a story.", "Hello!"): act(text, self.prints["clara"], .85, "happy")
         self.engine = engine
 
-    def say(self, text, voice, pitch, speed, feeling):
-        known = self.prints.get(voice)
-        if known:
-            try:
-                pcm = act(text, known[min(known, key=lambda p: abs(p - pitch))], speed, feeling)
-                if pcm is not None: return pcm.tobytes()
-                print("garbled, using Kokoro:", len(text), "letters,", feeling)
-            except Exception as e:
-                print("could not act:", repr(e))
-                if self.engine.poll() is not None: os._exit(1)
-        return self.ask(self.crew, (text, voice, pitch, speed))
+    def say(self, text, voice, speed, feeling):
+        try: return act(text, self.prints[voice], speed, feeling).tobytes()
+        except OSError:
+            if self.engine.poll() is not None: os._exit(1)  # it has died: Modal starts a fresh container and the page reconnects
+            raise
 
     def ask(self, crew, job):
         pipe = crew.get()  # waits for one that is free
@@ -269,12 +199,12 @@ class Voices:
                 q = json.loads(body)
                 if not hmac.compare_digest(str(q.get("code", "")).encode(), code): return await reply(401)
                 if q.get("wake"): return await reply(200)
-                text, voice, pitch, speed = str(q["text"])[:600], q["voice"], float(q["pitch"]), float(q["speed"])
+                text, voice, speed = str(q["text"])[:600], q["voice"], float(q["speed"])
                 feeling = q.get("feel") if q.get("feel") in FEELINGS else "warm"
-                if voice not in self.styles or not (.5 <= pitch <= 2 and .3 <= speed <= 2): raise ValueError
+                if voice not in self.prints or not .3 <= speed <= 2: raise ValueError
             except (ValueError, KeyError, TypeError, AttributeError): return await reply(400)
             t = time.perf_counter()
-            try: pcm = await to_thread.run_sync(self.say, text, voice, pitch, speed, feeling)
+            try: pcm = await to_thread.run_sync(self.say, text, voice, speed, feeling)
             except Exception as e: print("could not voice:", repr(e)); return await reply(500)  # tells the page not to wait for a reconnect
             await reply(200, pcm, (time.perf_counter() - t) * 1000)
 
